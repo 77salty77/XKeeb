@@ -29,6 +29,7 @@ from .store import day_start
 
 log = logging.getLogger("memebot.jarvis")
 TRADE = re.compile(r"(PAPER|LIVE) (BUY|SELL(?: \d+%)?)(?: of)? (.+?) for ([\d.]+) SOL(?:: (.+))?$")
+KEY = re.compile(r"[1-9A-HJ-NP-Za-km-z]{80,}")  # how wallet apps show a private key
 REASONS = {"take-profit": "taking profit", "stop-loss": "stop loss", "trailing-stop": "trailing stop",
            "breakeven-stop": "protecting the gain", "time-limit": "time is up", "leader-sold": "the trader sold",
            "manual": "you told me to", "bad-news": "bad news", "bad-post": "a warning post"}
@@ -85,7 +86,13 @@ class Jarvis:
 
     # -- your fomo wallet, look but never touch --
     def fomo_address(self) -> str:
-        return self.store.get("fomo_wallet") or self.cfg.fomo_wallet
+        said = self.store.get("fomo_wallet")
+        return self.cfg.fomo_wallet if said is None else said
+
+    def set_fomo(self, address: str) -> None:
+        self.store.set("fomo_wallet", address)
+        self.fomo = {}  # never show one wallet's money under another's address
+        self.base.clear()
 
     async def refresh_fomo(self) -> None:
         address = self.fomo_address()
@@ -107,7 +114,10 @@ class Jarvis:
                 self.junk[mint] = now
                 continue
             coins.append({"symbol": s.symbol, "mint": mint, "value": value, "h1": s.change_h1})
-            self.watch_price(s.symbol, mint, s.price_usd)
+        if address != self.fomo_address():
+            return  # you picked another wallet while this one was being read
+        for c in coins:
+            self.watch_price(c["symbol"], c["mint"], snaps[c["mint"]].price_usd)
         cash = sum(held.get(m, 0) for m in STABLES)
         sol_value = (lamports / LAMPORTS + held.get(WSOL, 0)) * self.sol_usd
         coins.sort(key=lambda c: -c["value"])
@@ -180,7 +190,8 @@ class Jarvis:
                 "positions": rows(self.store.open_positions()),
                 "trades": rows(self.store._positions("status='closed' ORDER BY closed DESC LIMIT 30")),
                 "need": self.e.cfg.learning.live_min_trades, "lucky": LUCKY,
-                "leaders": self.followed(), "fomo": self.fomo, "radar": self.radar_state(),
+                "leaders": self.followed(),
+                "fomo": self.fomo or {"address": self.fomo_address(), "reading": True}, "radar": self.radar_state(),
                 "backtest": self.backtest_state(), "last": self.events.count,
                 "events": [x for x in self.events.lines if x["id"] > after]}
 
@@ -225,6 +236,9 @@ class Jarvis:
         try:
             snap, _ = await self.e.safety.check(mint, int(self.e.cfg.risk.trade_sol * LAMPORTS))
         except Unsafe as e:
+            if str(e) == "not a token address":
+                return ("That is not a coin. If it is your own wallet, say: watch my wallet, then the address. "
+                        "If it is a trader, say: follow, then the address.")
             return f"I would not touch it: {e}."
         return (f"{sayable(snap.symbol)} passes my safety checks. Liquidity {snap.liquidity_usd or 0:,.0f} dollars, "
                 f"{snap.change_h1:+.0f} percent this hour. That means tradable, not good.")
@@ -257,6 +271,9 @@ class Jarvis:
             self.store.set("flatten", True)
             log.warning("selling everything, on your order")
             return "Selling everything now, and I will not buy again until you say resume."
+        if KEY.search(text):
+            return ("Careful, that looks like a private key. I did not save it. If it is one, move your money to a new "
+                    "wallet now, and never paste it again. I only ever need your public address, which is shorter.")
         if has("private key", "seed phrase", "secret key"):
             return "Never type a key here, or anywhere someone asks for it. It only belongs in the dot env file."
         if has("real money", "go live", "live mode"):
@@ -287,6 +304,10 @@ class Jarvis:
             self.store.set("leaders", {a: n for a, n in saved.items() if a not in gone})
             return f"Stopped following {len(gone)} trader{'s' * (len(gone) != 1)}." if gone else \
                 "I do not follow them, or they are set in config dot toml. Remove them there."
+        if has("stop") and has("watching", "watch") and has("wallet", "fomo") or \
+                has("forget", "remove", "unwatch") and has("my") and has("wallet", "fomo"):
+            self.set_fomo("")
+            return "Done. I no longer watch your fomo wallet."
         if has("stop", "pause", "halt"):
             self.store.set("halt", True)
             return "Paused. No new trades, but I am still watching the open ones."
@@ -296,8 +317,7 @@ class Jarvis:
             self.store.set("flatten", False)
             return "Back to work."
         if found and has("my", "watch") and has("wallet", "fomo"):
-            self.store.set("fomo_wallet", found[0])
-            self.base.clear()
+            self.set_fomo(found[0])
             self.job(self.refresh_quietly())
             return "I will watch that wallet and warn you about big moves. I can only look, not trade it."
         if found and has("follow", "copy"):
@@ -311,8 +331,14 @@ class Jarvis:
             return "Reading their trades. I will tell you when I am done, it can take several minutes."
         if found:
             return await self.check(found[0])
+        if re.search(r"\b0x[0-9a-f]{40}\b", t):
+            return "That address is not a Solana one. In the fomo app, copy the Solana address. It does not start with 0x."
         if has("fomo", "wallet", "bag", "bags"):
             f = self.fomo
+            if re.search(r"\b\w{25,}", t):
+                return "That is not a complete Solana address. Copy the whole address from the fomo app and paste it again."
+            if not f and self.fomo_address():
+                return "I am still reading your fomo wallet. Ask me again in a minute."
             if not f:
                 return "Say: watch my wallet, then your public Solana address from the fomo app."
             top = ", ".join(f"{sayable(c['symbol'])} {c['value']:,.0f}" for c in f["coins"][:3])

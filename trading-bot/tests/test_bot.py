@@ -742,6 +742,47 @@ async def test_jarvis_watches_the_fomo_wallet_and_ignores_fake_values(world, mon
         "ALERT: REAL in your fomo wallet is down 40 percent."]
 
 
+async def test_wallet_mistakes_get_a_clear_answer(world, monkeypatch):
+    e = engine(world)
+    j = Jarvis(e)
+    j.sol_usd, other = 100.0, str(Pubkey.from_bytes(bytes([8] * 32)))
+    e.cfg.jarvis.fomo_wallet = WALLET
+    monkeypatch.setattr(j, "job", lambda coro: coro.close())
+
+    async def holdings(owner):
+        if owner == WALLET:
+            j.set_fomo(other)  # the user switches while the first wallet is being read
+        return {USDC: 50.0}
+
+    async def snapshots(mints):
+        return {}
+    monkeypatch.setattr(e.rpc, "holdings", holdings)
+    monkeypatch.setattr(e.dex, "snapshots", snapshots)
+    await j.refresh_fomo()
+    assert j.fomo == {} and "still reading" in await j.answer("how is my fomo wallet")
+    assert j.state(0)["fomo"] == {"address": other, "reading": True}
+    await j.refresh_fomo()
+    assert j.fomo["address"] == other and "dollars" in await j.answer("how is my fomo wallet")
+
+    # Stopping the watch must not pause the bot, and must win over the config file.
+    assert "no longer watch" in await j.answer("stop watching my wallet")
+    assert not e.store.get("halt") and j.fomo_address() == "" and j.fomo == {}
+    assert "Paused" in await j.answer("stop trading my wallet") and e.store.get("halt")
+
+    key = "5" * 88
+    for text in (key, f"watch my wallet {key}"):
+        assert "private key" in await j.answer(text)
+    assert key not in str(e.store.db.execute("SELECT * FROM kv").fetchall())
+    assert "not a Solana one" in await j.answer("watch my wallet 0x742d35Cc6634C0532925a3b844Bc454e4438f44e")
+    assert "not a complete" in await j.answer(f"watch my wallet {WALLET[:28]}")
+    assert j.fomo_address() == ""
+
+    async def no_mint(mint, lamports):
+        raise Unsafe("not a token address")
+    monkeypatch.setattr(e.safety, "check", no_mint)
+    assert "watch my wallet" in await j.answer(WALLET)
+
+
 async def test_missing_rugcheck_report_is_explained_plainly(world):
     e = engine(world)
 

@@ -169,6 +169,7 @@ function render(s){
   put("backtest",t.ts?table([["Strategy"],["Verdict"],["Won",1],["Average",1],["Without "+s.lucky+" best",1]],t.rows.map(r=>[r.strategy,r.verdict,r.wins+" of "+r.n,pct(r.mean),pct(r.without_best)]),"No past ideas to replay yet."):el("p","Say \u201crun a backtest\u201d after a few hours of practice.","none"),
     ...(t.ts?[el("p",`Per trade of ${t.size.toFixed(3)} SOL, after all costs. An estimate, run ${when(t.ts)}.`,"none")]:[]));
   const f=s.fomo;if(!f.address)put("fomo",el("p","Say \u201cwatch my wallet\u201d and paste your public Solana address from the fomo app. I can look, never trade it.","none"));
+  else if(f.reading)put("fomo",el("p","Reading your wallet. This can take a minute.","none"));
   else put("fomo",el("strong",usd(f.total)),table([["Holding"],["Value",1],["1 hour",1]],[["Cash (USDC)",usd(f.cash),""],["SOL",usd(f.sol),""],...f.coins.map(c=>[c.symbol,usd(c.value),{v:Math.abs(c.h1).toFixed(0)+"%",a:c.h1}])],""));
   const ul=el("ul",null,"list");s.leaders.forEach(l=>{const li=el("li",`${l.name}: ${l.state}`);li.append(el("small",l.why||l.address));ul.append(li)});
   put("leaders",s.leaders.length?ul:el("p","Nobody yet. Say \u201cfollow\u201d and paste a wallet address. I check their record first.","none"));
