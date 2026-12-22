@@ -64,9 +64,15 @@ class Rpc:
         return await self.call("getSignaturesForAddress", [address, opts]) or []
 
     async def transaction(self, signature: str) -> dict | None:
-        return await self.call("getTransaction", [signature, {
-            "encoding": "jsonParsed", "commitment": "confirmed",
-            "maxSupportedTransactionVersion": 0}])
+        """None when it cannot be read, so one odd transaction never blocks the rest."""
+        try:
+            return await self.call("getTransaction", [signature, {
+                "encoding": "jsonParsed", "commitment": "confirmed",
+                "maxSupportedTransactionVersion": 1}])
+        except HttpError as e:
+            if e.status == 200:  # the RPC answered, but with an error about this transaction
+                return None
+            raise
 
 
 class Jupiter:

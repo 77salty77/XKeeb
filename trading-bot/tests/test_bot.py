@@ -68,6 +68,8 @@ class World:
         if "api.x.com" in url:
             self.queries.append(params)
             return {"data": self.posts}
+        if body["method"] == "getTransaction" and body["params"][0] == "odd":
+            return {"error": {"message": "Transaction version (9) is not supported"}}
         return {"result": self.rpc(body["method"], body["params"])}
 
     def order(self, p):
@@ -392,6 +394,10 @@ async def test_copy_feed_ignores_history_then_follows(world):
     await feed.poll(bob)
     assert [type(g) for g in got] == [Signal, ExitSignal]
     assert got[0].leader_price == LAMPORTS / 1000 and got[1].fraction == 1.0
+    world.sigs = [{"signature": "b", "blockTime": now}, {"signature": "odd", "blockTime": now - 99},
+                  {"signature": "s", "blockTime": now}]
+    await feed.poll(bob)  # an unreadable transaction does not block the next one
+    assert type(got.pop()) is Signal and len(got) == 2
     feed.approved.clear()  # failed vetting: no more buys, sells still count
     feed.handle(bob, parse_swap(world.txs["b"], WALLET, 200))
     feed.handle(bob, parse_swap(world.txs["s"], WALLET, 200))

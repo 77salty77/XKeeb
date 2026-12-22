@@ -116,7 +116,7 @@ async def doctor(cfg, secrets) -> int:
             return f"risk score {r['score_normalised']}"
 
         async def pump():
-            async with http.session.ws_connect(SnipeFeed.URL) as ws:
+            async with http.websocket(SnipeFeed.URL) as ws:
                 await ws.send_json({"method": "subscribeNewToken"})
                 async with asyncio.timeout(60):
                     async for m in ws:

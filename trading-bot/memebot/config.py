@@ -86,8 +86,8 @@ class Snipe:
     max_creator_buy_sol: float = 3.0
     min_buys_m5: int = 40
     min_buy_ratio: float = 0.55
-    min_market_cap_usd: float = 8000
-    max_market_cap_usd: float = 80000
+    min_market_cap_usd: float = 3000
+    max_market_cap_usd: float = 40000
     exits: Exits = field(default_factory=lambda: Exits(30, 80, 0.5, 30, 30))
 
 

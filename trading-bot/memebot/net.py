@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import time
 from urllib.parse import urlsplit
+from urllib.request import getproxies
 
 import aiohttp
 
@@ -42,6 +43,10 @@ class Http:
 
     async def __aexit__(self, *exc):
         await self.session.close()
+
+    def websocket(self, url: str):
+        # aiohttp only applies HTTPS_PROXY to https:// addresses, not to wss://.
+        return self.session.ws_connect(url, heartbeat=20, proxy=getproxies().get("https"))
 
     async def _once(self, method, url, params, body, headers) -> tuple[int, bytes]:
         async with self.session.request(method, url, params=params, json=body, headers=headers) as r:

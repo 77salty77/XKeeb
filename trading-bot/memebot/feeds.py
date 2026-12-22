@@ -172,7 +172,7 @@ class SnipeFeed:
                         self.emit(Signal("snipe", s.mint, "pumpfun", note=s.symbol))
 
     async def listen(self) -> None:
-        async with self.http.session.ws_connect(self.URL, heartbeat=20) as ws:
+        async with self.http.websocket(self.URL) as ws:
             await ws.send_json({"method": "subscribeNewToken"})
             log.info("snipe: watching new launches")
             async for m in ws:

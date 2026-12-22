@@ -72,8 +72,9 @@ Even then, a strategy trades real money only after 20 finished trades with a pos
 Until then it stays on paper. Loss limits in `[risk]` stop new trades, but they cannot
 guarantee a maximum loss: a token can crash faster than any stop-loss can sell.
 
-At 0.1 SOL a trade, fees and account rent cost about 3% per round trip, before slippage.
-Paper mode charges for all of this.
+Costs are high. In a live-price paper test, buying and at once selling 0.1 SOL of a large
+memecoin lost about 6% (roughly half fees and account rent, half assumed slippage). A trade
+has to beat that before it earns anything, which is hardest for `scalp`.
 
 ## Tests
 
