@@ -243,7 +243,7 @@ class Engine:
     def feeds(self) -> dict:
         c = self.cfg
         all_ = {
-            "copy": lambda: CopyFeed(c, self.store, self.rpc, self.jup, self.emit),
+            "copy": lambda: CopyFeed(c, self.store, self.rpc, self.jup, self.dex, self.emit),
             "snipe": lambda: SnipeFeed(c, self.http, self.dex, self.emit),
             "scalp": lambda: ScalpFeed(c, self.dex, self.emit),
             "social": lambda: SocialFeed(c, self.store, self.http, self.bearer, self.emit),

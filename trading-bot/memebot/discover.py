@@ -5,7 +5,7 @@ import asyncio
 import logging
 import time
 
-from .chain import Grade, grade, history, parse_swap
+from .chain import Grade, grade, history, judge, parse_swap
 from .models import Snapshot
 from .net import HttpError
 from .services import DexScreener, Jupiter, Rpc
@@ -31,7 +31,7 @@ def organic(s: Snapshot) -> bool:
 
 def promising(g: Grade) -> bool:
     return (g.trades >= 5 and g.realized_sol - g.stuck_sol > 0 and g.median_hold_min >= 1
-            and g.trades_per_day <= 200 and g.unexplained_sells <= max(3, g.trades / 4))
+            and g.trades_per_day <= 200 and (g.unexplained_sells <= 3 or g.unexplained_share <= 0.25))
 
 
 async def traders_of(rpc: Rpc, pool: str, mint: str, sol_usd: float, sample: int = 16) -> list[str]:
@@ -50,7 +50,7 @@ async def traders_of(rpc: Rpc, pool: str, mint: str, sol_usd: float, sample: int
     return found
 
 
-async def examine(rpc: Rpc, wallet: str, transactions: int, price: float) -> Grade | None:
+async def examine(rpc: Rpc, dex: DexScreener, wallet: str, transactions: int, price: float) -> Grade | None:
     """A short look first, and the full record only if that is good."""
     if not human_pace(await rpc.signatures(wallet, 1000)):
         return None
@@ -60,7 +60,7 @@ async def examine(rpc: Rpc, wallet: str, transactions: int, price: float) -> Gra
         log.info("%s: no (%d trades, %+.2f SOL)", wallet, first.trades, first.realized_sol - first.stuck_sol)
         return None
     log.info("%s: looks good, reading more", wallet)
-    g = grade(await history(rpc, wallet, transactions, price, cache), time.time())
+    g = await judge(rpc, dex, wallet, transactions, price, cache)
     log.info("%s: %s", wallet, "PASSED" if g.ok else "; ".join(g.reasons))
     return g if g.ok else None
 
@@ -98,7 +98,7 @@ async def find(rpc: Rpc, jup: Jupiter, dex: DexScreener, transactions: int, seco
                     break
                 seen.add(w)
                 try:
-                    if g := await examine(rpc, w, transactions, price):
+                    if g := await examine(rpc, dex, w, transactions, price):
                         good.append((w, g))
                 except HttpError as e:
                     log.warning("%s", e)

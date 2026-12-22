@@ -10,7 +10,7 @@ from solders.pubkey import Pubkey
 
 from .config import LAMPORTS
 from .net import HttpError
-from .services import MONEY, STABLES, USDC, WSOL, Rpc
+from .services import MONEY, STABLES, USDC, WSOL, DexScreener, Rpc
 
 PAUSE_S = 20
 SAMPLE = 25
@@ -70,22 +70,29 @@ class Grade:
     tokens_closed: int
     win_rate: float
     realized_sol: float
-    stuck_sol: float          # cost of bags held over a day, counted as lost
+    stuck_sol: float          # money lost on coins still held, at today's price
+    unsold_gain_sol: float    # shown, but not counted as profit: it can still vanish
     best_token_share: float   # share of gross profit from the single best token
     median_hold_min: float
     trades_per_day: float
     unexplained_sells: int    # sold tokens never seen being bought
+    unexplained_share: float  # the same as a share of everything they sold
 
     def dict(self) -> dict:
         return asdict(self)
 
 
-def grade(swaps: list[Swap], now: float) -> Grade:
-    """Average-cost accounting per token. Pessimistic on purpose."""
+def grade(swaps: list[Swap], now: float, worth: dict[str, float] | None = None) -> Grade:
+    """Average-cost accounting per token. Pessimistic on purpose.
+
+    `worth` is what unsold coins would fetch now, in lamports. One without a price that has
+    not moved for a day counts as lost.
+    """
+    worth = worth or {}
     swaps = sorted(swaps, key=lambda s: s.ts)
     held: dict[str, list[float]] = {}  # mint -> [qty, cost, first buy time, last trade time]
     pnl: dict[str, float] = {}
-    holds, unexplained = [], 0
+    holds, unexplained, sold, mystery = [], 0, 0.0, 0.0
     for s in swaps:
         if s.side == "buy":
             h = held.setdefault(s.mint, [0, 0, s.ts, s.ts])
@@ -94,8 +101,10 @@ def grade(swaps: list[Swap], now: float) -> Grade:
             h[0], h[1], h[3] = h[0] + s.qty, h[1] + s.lamports, s.ts
             continue
         h = held.get(s.mint)
+        sold += s.lamports
         if not h or h[0] <= 0:
             unexplained += 1
+            mystery += s.lamports
             continue
         part = min(1.0, s.qty / h[0])
         covered = min(1.0, h[0] / s.qty)  # proceeds of tokens not seen bought don't count
@@ -103,24 +112,29 @@ def grade(swaps: list[Swap], now: float) -> Grade:
         holds.append((s.ts - h[2]) / 60)
         h[0], h[1], h[3] = h[0] * (1 - part), h[1] * (1 - part), s.ts
     realized = sum(pnl.values()) / LAMPORTS
-    stuck = sum(h[1] for h in held.values() if h[0] > 0 and now - h[3] > 86400) / LAMPORTS
+    results = [worth.get(m, 0) - h[1] for m, h in held.items()
+               if h[0] > 0 and (m in worth or now - h[3] > 86400)]
+    stuck = -sum(x for x in results if x < 0) / LAMPORTS
+    unsold_gain = sum(x for x in results if x > 0) / LAMPORTS
     gains = [v for v in pnl.values() if v > 0]
     best = max(gains) / sum(gains) if gains else 0.0
     days = max((swaps[-1].ts - swaps[0].ts) / 86400, 1 / 24) if swaps else 1
     g = Grade(True, [], len(swaps), len(pnl), len(gains) / len(pnl) if pnl else 0.0, realized, stuck,
-              best, statistics.median(holds) if holds else 0.0, len(swaps) / days, unexplained)
+              unsold_gain, best, statistics.median(holds) if holds else 0.0, len(swaps) / days, unexplained,
+              mystery / sold if sold else 0.0)
     if g.tokens_closed < 10:
         g.reasons.append(f"only {g.tokens_closed} finished tokens, need 10")
     if realized - stuck <= 0:
-        g.reasons.append(f"not profitable: {realized:+.2f} SOL realized, {stuck:.2f} SOL in dead bags")
+        g.reasons.append(f"not profitable: {realized:+.2f} SOL realized, {stuck:.2f} SOL lost on unsold coins")
     if best > 0.6 and g.tokens_closed:
         g.reasons.append(f"{best:.0%} of profit is one lucky token")
     if g.median_hold_min < 1 and holds:
         g.reasons.append("holds under a minute: a bot you cannot keep up with")
     if g.trades_per_day > 200:
         g.reasons.append(f"{g.trades_per_day:.0f} trades/day: a bot, not a person")
-    if unexplained > max(3, 0.25 * len(swaps)):
-        g.reasons.append(f"sold {unexplained} times without a visible buy: may be an insider")
+    if unexplained > 3 and g.unexplained_share > 0.25:
+        g.reasons.append(f"{g.unexplained_share:.0%} of what they sold was never seen being bought: "
+                         "older coins, or given to them")
     g.ok = not g.reasons
     return g
 
@@ -184,3 +198,22 @@ async def history(rpc: Rpc, wallet: str, count: int, sol_usd: float, cache: dict
     if await read(rest[::max(1, len(rest) // SAMPLE)][:SAMPLE]):
         return await read(everything[:count])
     return await read(likely[:count])
+
+
+async def judge(rpc: Rpc, dex: DexScreener, wallet: str, count: int, sol_usd: float,
+                cache: dict | None = None) -> Grade:
+    """Read a wallet's trades, price what it has not sold, and grade it."""
+    swaps = await history(rpc, wallet, count, sol_usd, cache)
+    left: dict[str, int] = {}
+    for s in sorted(swaps, key=lambda s: s.ts):
+        left[s.mint] = max(0, left.get(s.mint, 0) + (s.qty if s.side == "buy" else -s.qty))
+    left = {m: q for m, q in left.items() if q}
+    worth = {}
+    for mint, snap in (await patiently(dex.snapshots, list(left))).items():
+        liquidity = snap.liquidity_usd or 0
+        info = await patiently(rpc.mint_info, mint) if liquidity > 5000 else None
+        if info:
+            # Nobody gets out more than a slice of the pool, whatever the price says.
+            usd = min(left[mint] / 10 ** info["decimals"] * snap.price_usd, liquidity / 4)
+            worth[mint] = usd / sol_usd * LAMPORTS
+    return grade(swaps, time.time(), worth)

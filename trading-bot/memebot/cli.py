@@ -53,15 +53,15 @@ def status(cfg, store: Store) -> None:
 
 
 async def vet(cfg, secrets, address: str) -> int:
-    from .chain import grade, history
-    from .services import Jupiter, Rpc
+    from .chain import judge
+    from .services import DexScreener, Jupiter, Rpc
     async with Http() as http:
         print(f"reading the last {cfg.copy.vet_transactions} transactions, please wait...")
         price = await Jupiter(http, secrets.jupiter_key).sol_usd()
-        swaps = await history(Rpc(http, secrets.rpc_url), address, cfg.copy.vet_transactions, price)
-    g = grade(swaps, time.time())
+        g = await judge(Rpc(http, secrets.rpc_url), DexScreener(http), address,
+                        cfg.copy.vet_transactions, price)
     print(f"trades {g.trades}, finished tokens {g.tokens_closed}, win rate {g.win_rate:.0%}\n"
-          f"realized {g.realized_sol:+.2f} SOL, stuck in dead bags {g.stuck_sol:.2f} SOL\n"
+          f"realized {g.realized_sol:+.2f} SOL, unsold coins {g.unsold_gain_sol:+.2f} / {-g.stuck_sol:+.2f} SOL\n"
           f"best token is {g.best_token_share:.0%} of profit, median hold {g.median_hold_min:.0f} min, "
           f"{g.trades_per_day:.0f} trades/day")
     print("OK TO FOLLOW (past results do not repeat reliably)" if g.ok else

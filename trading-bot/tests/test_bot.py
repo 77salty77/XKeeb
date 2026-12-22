@@ -391,7 +391,7 @@ async def test_copy_feed_ignores_history_then_follows(world):
     e.cfg.copy.leaders = [Leader("bob", WALLET)]
     e.cfg.copy.require_vet = False
     got = []
-    feed = CopyFeed(e.cfg, e.store, e.rpc, e.jup, got.append)
+    feed = CopyFeed(e.cfg, e.store, e.rpc, e.jup, e.dex, got.append)
     bob, now = e.cfg.copy.leaders[0], time.time()
     world.sigs = [{"signature": "old", "blockTime": now}]
     await feed.poll(bob)
@@ -437,10 +437,15 @@ def test_grading_wallets():
     assert "not profitable" in why(trades(15, gain=-0.1))
     assert "bot you cannot keep up" in why(trades(15, hold=5))
     bags = [Swap("buy", f"bag{i}", 1, 5 * LAMPORTS, 0, 100) for i in range(5)]
-    assert "dead bags" in why(trades(15) + bags)
+    assert "lost on unsold" in why(trades(15) + bags)
+    # Still worth something: fine. Worth more than they paid: fine, but it is not profit.
+    assert grade(trades(15) + bags, now, {f"bag{i}": 4 * LAMPORTS for i in range(5)}).ok
+    g = grade(trades(15, gain=-0.1) + bags, now, {f"bag{i}": 50 * LAMPORTS for i in range(5)})
+    assert not g.ok and g.unsold_gain_sol == 225
     lucky = [Swap("buy", "L", 1, LAMPORTS, 0, 0), Swap("sell", "L", 1, 100 * LAMPORTS, 1, 900)]
     assert "lucky" in why(trades(15) + lucky)
-    assert "insider" in why(trades(15) + [Swap("sell", f"i{i}", 1, LAMPORTS, 1, 50) for i in range(20)])
+    assert "never seen being bought" in why(trades(15) + [Swap("sell", f"i{i}", 1, LAMPORTS, 1, 50) for i in range(20)])
+    assert grade(trades(15) + [Swap("sell", f"i{i}", 1, LAMPORTS / 50, 1, 50) for i in range(20)], now).ok  # small change
     assert not grade([], now).ok
 
 
@@ -663,7 +668,7 @@ async def test_jarvis_only_answers_its_own_page(world):
         assert (await c.post("/api/command", json={"text": "pause"}, headers={"Host": good["Host"], "X-Jarvis": "x"})).status == 403
         assert not j.store.get("halt")
         page = await c.get("/", headers={"Host": good["Host"]})
-        assert j.token in await page.text() and "__" not in page.headers["Content-Security-Policy"]
+        assert j.token in await page.text() and "__NONCE__" not in page.headers["Content-Security-Policy"]
         s = await (await c.get("/api/state", headers=good)).json()
         assert s["mode"] == "paper" and "key" not in str(s).lower()
         r = await (await c.post("/api/command", json={"text": "pause"}, headers=good)).json()
@@ -751,7 +756,7 @@ def test_jarvis_speech():
 async def test_following_someone_new_needs_no_restart(world):
     e = engine(world)
     e.cfg.copy.require_vet = False
-    feed = CopyFeed(e.cfg, e.store, e.rpc, e.jup, lambda s: None)
+    feed = CopyFeed(e.cfg, e.store, e.rpc, e.jup, e.dex, lambda s: None)
     task = asyncio.create_task(feed.run())
     await asyncio.sleep(0)
     e.store.set("leaders", {WALLET: "bob"})
@@ -761,3 +766,22 @@ async def test_following_someone_new_needs_no_restart(world):
             break
     assert WALLET in feed.approved
     task.cancel()
+
+
+async def test_judge_prices_what_is_unsold(world):
+    e, now = engine(world), time.time()
+    world.mint_info["decimals"] = 0
+    world.txs = {"b": tx(WALLET, 0, 1000, -LAMPORTS, ts=now - 2 * 86400)}
+    world.sigs = [{"signature": "b", "blockTime": now - 2 * 86400}]
+    g = await chain.judge(e.rpc, e.dex, WALLET, 50, 200.0)
+    assert g.stuck_sol == pytest.approx(1)  # the fake market has no price for it
+    real = e.dex.snapshots
+
+    async def priced(mints):
+        out = await real(mints)
+        for s in out.values():
+            s.price_usd = 0.15
+        return out
+    e.dex.snapshots = priced
+    g = await chain.judge(e.rpc, e.dex, WALLET, 50, 200.0)
+    assert g.stuck_sol == pytest.approx(0.25)  # 1000 x $0.15 = 0.75 SOL left of 1

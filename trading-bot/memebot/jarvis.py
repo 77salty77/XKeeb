@@ -17,7 +17,7 @@ from pathlib import Path
 
 from aiohttp import web
 
-from .chain import grade, history
+from .chain import judge
 from .config import LAMPORTS
 from .feeds import addresses
 from .learner import LUCKY, proof
@@ -78,6 +78,7 @@ class Jarvis:
         self.sol_usd = 0.0
         self.fomo: dict = {}
         self.base: dict[str, float] = {}
+        self.junk: dict[str, float] = {}  # worthless coins, looked at again after an hour
 
     # -- your fomo wallet, look but never touch --
     def fomo_address(self) -> str:
@@ -89,13 +90,18 @@ class Jarvis:
             self.fomo = {}
             return
         lamports, held = await self.e.rpc.balance(address), await self.e.rpc.holdings(address)
-        snaps = await self.e.dex.snapshots([m for m in held if m not in MONEY][:300])
+        # Known wallets collect thousands of spam coins, so do not price them all every time.
+        now = time.time()
+        look = [m for m in held if m not in MONEY and now - self.junk.get(m, 0) > 3600]
+        snaps = await self.e.dex.snapshots(look)
+        self.junk |= {m: now for m in look if m not in snaps}
         coins = []
         for mint, s in snaps.items():
             liquidity = s.liquidity_usd or 0
             # Spam coins claim absurd prices. Nobody can take out more than the pool holds.
             value = min(held.get(mint, 0) * s.price_usd, liquidity / 2)
             if value < 1 or liquidity < 5000:
+                self.junk[mint] = now
                 continue
             coins.append({"symbol": s.symbol, "mint": mint, "value": value, "h1": s.change_h1})
             self.watch_price(s.symbol, mint, s.price_usd)
@@ -177,12 +183,11 @@ class Jarvis:
 
     async def vet(self, address: str) -> None:
         try:
-            swaps = await history(self.e.rpc, address, self.e.cfg.copy.vet_transactions,
-                                  await self.e.jup.sol_usd())
+            g = await judge(self.e.rpc, self.e.dex, address, self.e.cfg.copy.vet_transactions,
+                            await self.e.jup.sol_usd())
         except (HttpError, NoRoute) as e:
             log.warning("ALERT: I could not finish checking that trader. %s", e)
             return
-        g = grade(swaps, time.time())
         who = f"Trader {address[:4]}"
         if g.ok:
             log.info("ALERT: %s passed. %.0f SOL made on %d coins, %.0f percent wins. Say follow, then "
