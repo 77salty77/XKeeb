@@ -28,6 +28,13 @@ class Exits:
 @dataclass
 class Risk:
     paper_bankroll_sol: float = 10.0
+    # The bot picks every size from its balance. The *_sol amounts are ceilings it cannot raise.
+    auto_size: bool = True
+    trade_pct: float = 10
+    max_trade_pct: float = 40
+    max_exposure_pct: float = 70
+    daily_loss_pct: float = 30
+    max_fee_pct: float = 6      # a trade so small that fees take more than this is not worth it
     trade_sol: float = 0.10
     max_trade_sol: float = 0.20
     max_open_positions: int = 5
@@ -209,6 +216,9 @@ def validate(cfg: Config) -> Config:
             raise ConfigError(f"risk.{name} must be above 0")
     if r.trade_sol > r.max_trade_sol:
         raise ConfigError("risk.trade_sol cannot be above risk.max_trade_sol")
+    for name in ("trade_pct", "max_trade_pct", "max_exposure_pct", "daily_loss_pct", "max_fee_pct"):
+        if not 0 < getattr(r, name) <= 100:
+            raise ConfigError(f"risk.{name} must be 0-100")
     if r.reserve_sol < 0:
         raise ConfigError("risk.reserve_sol cannot be negative")
     for name in ("copy", "snipe", "scalp", "social", "news"):

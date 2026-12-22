@@ -44,6 +44,16 @@ It understands commands like these; it is not a chatbot. It only answers on your
 and it cannot switch on real money, raise a limit or see a key. When you click Speak, your
 browser may send the audio to its maker (Google or Microsoft) to turn it into text.
 
+## Trade sizes
+
+The bot picks every size itself, starting around 10% of its balance. It bets more on strategies
+that earn, less on ones that lose, and never so little that fees take over 6%. It stops for the
+day after losing 30%. The SOL amounts in `[risk]` are ceilings it can never raise.
+
+Practice starts with 0.21 SOL (about $12). Change `paper_bankroll_sol` to match your real account.
+At this size a trade is about $3 and only two fit at once, so a few losses can end the
+account. In practice it is then refilled, and Jarvis tells you how many times that happened.
+
 ## Using it with the fomo app
 
 I found no public fomo API, so the bot does not log in to fomo. It works on the blockchain,

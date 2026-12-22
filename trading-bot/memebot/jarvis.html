@@ -156,7 +156,7 @@ function render(s){
   $("link").textContent=s.selling?"selling everything":s.halted?"paused":"running "+span(s.now-s.started);
   $("pause").textContent=s.halted?"Resume trading":"Pause trading";document.body.classList.toggle("paused",s.halted);
   const $$=v=>s.sol_usd?"about "+usd(Math.abs(v)*s.sol_usd)+" "+kind:kind+" SOL";
-  put("tiles",tile("Total profit, SOL",sol(b.all),$$(b.all),b.all),tile("Today, SOL",sol(b.today),$$(b.today),b.today),
+  put("tiles",tile("Total profit, SOL",sol(b.all),(s.sol_usd?"account "+usd(b.account*s.sol_usd):"account "+b.account.toFixed(3)+" SOL")+" "+kind+(b.refills?`, ran dry ${b.refills}x`:""),b.all),tile("Today, SOL",sol(b.today),$$(b.today),b.today),
     tile("Without "+s.lucky+" best, SOL",b.trades>s.lucky?sol(b.without_best):"n/a",b.trades>s.lucky?(b.without_best>0?"holds up so far":"luck is carrying it"):"needs more trades",b.trades>s.lucky?b.without_best:null),
     tile("Finished trades",b.trades+" / "+s.need,b.trades?b.wins+" won, "+Math.round(100*b.wins/b.trades)+"%":"none yet"));
   $("charttitle").textContent=`Profit over time, ${kind} SOL after fees`;
@@ -185,7 +185,7 @@ $("ask").onsubmit=e=>{e.preventDefault();const t=$("text").value;$("text").value
 $("pause").onclick=()=>ask(state?.halted?"resume":"pause");$("sell").onclick=()=>ask("sell everything");
 $("voice").onclick=()=>{voice=!voice;$("voice").textContent=voice?"Voice on":"Voice off";$("voice").setAttribute("aria-pressed",voice);if(!voice){speechSynthesis?.cancel();document.body.classList.remove("speaking")}};
 $("flip").onclick=()=>{const t=$("table").hidden;$("table").hidden=!t;$("chart").hidden=t;$("flip").textContent=t?"Show as chart":"Show as table";$("flip").setAttribute("aria-pressed",t);if(!t){drawn="";tick()}};
-["Are we profitable?","What are you holding?","Why did you skip coins?","What have you learned?","Who do you follow?"].forEach(q=>{const b=el("button",q);b.type="button";b.onclick=()=>ask(q);$("chips").append(b)});
+["Are we profitable?","What are you holding?","How big are your trades?","Why did you skip coins?","What have you learned?","Who do you follow?"].forEach(q=>{const b=el("button",q);b.type="button";b.onclick=()=>ask(q);$("chips").append(b)});
 $("wake").onclick=()=>{awake=true;$("gate").remove();speechSynthesis?.getVoices();say(`Online, ${state?.call_me||"boss"}. ${state?.mode==="live"?"Real money mode.":"Trading with practice money."}`);$("text").focus()};
 addEventListener("resize",()=>{drawn=""});tick();setInterval(tick,2000);
 </script>

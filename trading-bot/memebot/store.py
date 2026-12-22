@@ -129,7 +129,7 @@ class Store:
     def paper_cash(self, bankroll: int) -> int:
         row = self.db.execute(
             "SELECT COALESCE(SUM(proceeds-cost-fees),0) FROM positions WHERE paper=1").fetchone()
-        return bankroll + row[0]
+        return bankroll * (1 + self.get("paper_refills", 0)) + row[0]
 
     def decide(self, strategy: str, mint: str, source: str, result: str) -> None:
         self.db.execute("INSERT INTO decisions(ts,strategy,mint,source,result) VALUES(?,?,?,?,?)",

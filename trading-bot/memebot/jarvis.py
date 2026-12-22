@@ -77,6 +77,7 @@ class Jarvis:
         self.jobs: set[asyncio.Task] = set()
         self.sol_usd = 0.0
         self.fomo: dict = {}
+        self.live_cash = 0
         self.base: dict[str, float] = {}
         self.junk: dict[str, float] = {}  # worthless coins, looked at again after an hour
 
@@ -123,6 +124,8 @@ class Jarvis:
         while True:
             try:
                 self.sol_usd = await self.e.jup.sol_usd()
+                if self.e.live:
+                    self.live_cash = await self.e.live.cash()
                 await self.refresh_fomo()
             except (HttpError, NoRoute) as e:
                 log.debug("watch: %s", e)
@@ -134,7 +137,10 @@ class Jarvis:
                                                  (int(paper),))]
         p = proof([x.pnl for x in done])
         open_pos = self.store.open_positions(paper)
-        return {"today": self.store.realized(paper, day_start()) / LAMPORTS,
+        cash = self.store.paper_cash(round(self.e.cfg.risk.paper_bankroll_sol * LAMPORTS)) if paper else self.live_cash
+        return {"account": self.e.risk.equity(paper, cash) / LAMPORTS,
+                "refills": self.store.get("paper_refills", 0) if paper else 0,
+                "today": self.store.realized(paper, day_start()) / LAMPORTS,
                 "all": self.store.realized(paper) / LAMPORTS,
                 "open": sum(x.last_value - x.remaining_cost for x in open_pos) / LAMPORTS,
                 "trades": p.n, "wins": p.wins, "closed": p.total / LAMPORTS,
@@ -286,6 +292,15 @@ class Jarvis:
             f = self.followed()
             return "; ".join(f"{sayable(x['name'])}: {x['state']}" for x in f) + "." if f else \
                 "Nobody yet. Say follow, then a Solana wallet address."
+        if has("size", "sizing", "sizes", "big", "account", "balance", "bet"):
+            b, r = self.book(not self.e.cfg.live), self.e.cfg.risk
+            text = f"The {'real' if self.e.cfg.live else 'practice'} account is worth {b['account']:.3f} SOL"
+            text += f", about {b['account'] * self.sol_usd:,.0f} dollars" if self.sol_usd else ""
+            if b["refills"]:
+                text += f", after running dry {b['refills']} time{'s' * (b['refills'] != 1)}"
+            return text + (f". I pick each size myself: around {r.trade_pct:.0f} percent, more for what works and less "
+                           f"for what does not, never above {r.max_trade_pct:.0f} percent or {r.max_trade_sol} SOL, and "
+                           f"never so small that fees eat it." if r.auto_size else f". Trades are a fixed {r.trade_sol} SOL.")
         if has("position", "positions", "holding", "open", "own"):
             ps = self.store.open_positions()
             return "; ".join(f"{sayable(p.note or 'a coin')} {p.pnl / LAMPORTS:+.3f} SOL" for p in ps) + "." if ps \

@@ -12,9 +12,15 @@ call_me = "boss"
 fomo_wallet = ""
 
 [risk]
-paper_bankroll_sol = 10.0
-trade_sol = 0.10          # normal size of one trade
-max_trade_sol = 0.20      # hard cap, even when the learner sizes up
+paper_bankroll_sol = 0.21 # practise with the account you would really use (about $12)
+auto_size = true          # the bot sizes every trade from its balance and its results
+trade_pct = 10            # its starting point, moved up or down by how a strategy does
+max_trade_pct = 40        # most of the account in one trade
+max_exposure_pct = 70     # most of the account in all open trades
+daily_loss_pct = 30       # stop for the day after losing this much of the account
+# The amounts below are ceilings the bot can never raise, however big the account gets.
+trade_sol = 0.10          # normal size, used only when auto_size is false
+max_trade_sol = 0.20
 max_open_positions = 5
 max_exposure_sol = 0.50   # total money in open trades
 reserve_sol = 0.05        # always left in the wallet for fees

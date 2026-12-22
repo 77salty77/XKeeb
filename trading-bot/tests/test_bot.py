@@ -259,6 +259,7 @@ async def test_loss_limits_and_halt(world):
 
 def test_position_size_is_always_capped(world):
     e = engine(world)
+    e.cfg.risk.auto_size = False
     assert e.risk.size(True, 10 * LAMPORTS, 100) == int(0.2 * LAMPORTS)
     with pytest.raises(Exception, match="free money"):
         e.risk.size(True, int(0.055 * LAMPORTS), 1)
@@ -785,3 +786,35 @@ async def test_judge_prices_what_is_unsold(world):
     e.dex.snapshots = priced
     g = await chain.judge(e.rpc, e.dex, WALLET, 50, 200.0)
     assert g.stuck_sol == pytest.approx(0.25)  # 1000 x $0.15 = 0.75 SOL left of 1
+
+
+# ---------- automatic sizing ----------
+def test_sizes_follow_the_account(world):
+    e = engine(world)
+    size = lambda sol, factor=1: e.risk.size(True, int(sol * LAMPORTS), factor) / LAMPORTS
+    assert size(1.0) == pytest.approx(0.1)          # 10% of the account
+    assert size(1.0, 1.5) == pytest.approx(0.15)    # more on what works
+    assert size(500) == pytest.approx(0.2)          # the ceiling holds however rich it gets
+    small = size(0.21)
+    assert 0.05 < small < 0.052                     # raised until fees are 6%, not 14%
+    assert 0.00304 / small == pytest.approx(0.06, rel=0.01)
+    with pytest.raises(Exception, match="too small"):
+        size(0.1)
+
+
+def test_a_small_account_stops_after_a_bad_day(world):
+    e = engine(world)
+    closed_trade(e.store, -0.07)
+    with pytest.raises(Exception, match="daily loss"):  # 0.07 of 0.21 lost, though the SOL ceiling is 0.30
+        e.risk.size(True, int(0.14 * LAMPORTS), 1)
+
+
+async def test_used_up_practice_account_is_refilled_and_counted(world, caplog):
+    e = engine(world)
+    e.cfg.risk.paper_bankroll_sol = 0.21
+    closed_trade(e.store, -0.1)
+    e.store.db.execute("UPDATE fills SET ts=ts-90000")
+    assert "PAPER BUY" in await e.consider(Signal("scalp", MINT, "m"))
+    assert e.store.get("paper_refills") == 1 and "used up" in caplog.text
+    assert "running dry 1 time" in await Jarvis(e).answer("how big are your trades?")
+    assert Jarvis(e).book(True)["account"] == pytest.approx(0.32, abs=0.01)

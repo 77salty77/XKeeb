@@ -113,14 +113,18 @@ class Engine:
         broker = self.broker(paper)
         rules = self.cfg.strategy(s.strategy)
         factor = rules.size_factor * mult * s.confidence
-        amount = self.risk.size(paper, await broker.cash(), factor)
+        cash = await broker.cash()
+        if paper and self.risk.too_small(True, cash) and not self.store.open_positions(True):
+            self.refill()
+            cash = await broker.cash()
+        amount = self.risk.size(paper, cash, factor)
         snap, quote = await self.safety.check(s.mint, amount, new_launch=s.strategy == "snipe",
                                               max_loss=rules.exits.stop_loss_pct / 2)
         if s.leader_price:
             chase = 100 * (amount / quote.amount_out / s.leader_price - 1)
             if chase > self.cfg.copy.max_chase_pct:
                 raise Refused(f"price already {chase:.0f}% above the leader's")
-        self.risk.check_losses(paper)
+        self.risk.check_losses(paper, cash)
         # Saved before sending, so a crash mid-trade is found on restart.
         pid = self.store.create_pending(s.mint, s.strategy, s.source, paper, amount,
                                         s.note or snap.symbol)
@@ -132,6 +136,13 @@ class Engine:
         self.store.confirm(pid, fill.amount_in, fill.amount_out, fill.fees, fill.signature)
         tag = "PAPER" if paper else "LIVE"
         return f"{tag} BUY {snap.symbol} for {sol(amount)}" + (f" ({why})" if self.cfg.live and paper else "")
+
+    def refill(self) -> None:
+        """A used-up practice account starts over, but it is counted and said out loud."""
+        n = self.store.get("paper_refills", 0) + 1
+        self.store.set("paper_refills", n)
+        log.warning("ALERT: The practice account is used up, %d time%s so far. With real money, that "
+                    "would be gone. I am refilling it to keep learning.", n, "s" * (n != 1))
 
     async def buy_loop(self) -> None:
         while True:
