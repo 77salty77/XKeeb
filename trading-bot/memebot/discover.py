@@ -1,15 +1,17 @@
 """Finds wallets worth following: people seen trading trending coins, then graded on their record."""
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 
 from .chain import Grade, grade, history, parse_swap
+from .models import Snapshot
 from .net import HttpError
 from .services import DexScreener, Jupiter, Rpc
 
 log = logging.getLogger("memebot.discover")
-QUICK = 60          # transactions read before deciding whether a full check is worthwhile
+QUICK = 40          # transactions read before deciding whether a full check is worthwhile
 MAX_PER_DAY = 300   # transactions a day; busier wallets are bots
 
 
@@ -21,12 +23,18 @@ def human_pace(sigs: list[dict]) -> bool:
     return len(times) / max((max(times) - min(times)) / 86400, 1 / 24) <= MAX_PER_DAY
 
 
+def organic(s: Snapshot) -> bool:
+    """Bots fake popularity with thousands of tiny trades; people trade real amounts."""
+    trades = s.buys_m5 + s.sells_m5
+    return (s.liquidity_usd or 0) > 15000 and trades >= 5 and s.volume_m5 / trades >= 25
+
+
 def promising(g: Grade) -> bool:
-    return (g.trades >= 6 and g.realized_sol - g.stuck_sol > 0 and g.median_hold_min >= 1
+    return (g.trades >= 5 and g.realized_sol - g.stuck_sol > 0 and g.median_hold_min >= 1
             and g.trades_per_day <= 200 and g.unexplained_sells <= max(3, g.trades / 4))
 
 
-async def traders_of(rpc: Rpc, pool: str, mint: str, sol_usd: float, sample: int = 25) -> list[str]:
+async def traders_of(rpc: Rpc, pool: str, mint: str, sol_usd: float, sample: int = 16) -> list[str]:
     sigs = [s for s in await rpc.signatures(pool, 200) if not s.get("err")]
     found = []
     for s in sigs[::max(1, len(sigs) // sample)][:sample]:
@@ -42,38 +50,59 @@ async def traders_of(rpc: Rpc, pool: str, mint: str, sol_usd: float, sample: int
     return found
 
 
+async def examine(rpc: Rpc, wallet: str, transactions: int, price: float) -> Grade | None:
+    """A short look first, and the full record only if that is good."""
+    if not human_pace(await rpc.signatures(wallet, 1000)):
+        return None
+    cache: dict = {}
+    first = grade(await history(rpc, wallet, QUICK, price, cache), time.time())
+    if not promising(first):
+        log.info("%s: no (%d trades, %+.2f SOL)", wallet, first.trades, first.realized_sol - first.stuck_sol)
+        return None
+    log.info("%s: looks good, reading more", wallet)
+    g = grade(await history(rpc, wallet, transactions, price, cache), time.time())
+    log.info("%s: %s", wallet, "PASSED" if g.ok else "; ".join(g.reasons))
+    return g if g.ok else None
+
+
 async def find(rpc: Rpc, jup: Jupiter, dex: DexScreener, transactions: int, seconds: float,
                want: int = 5, extra: list[str] = ()) -> list[tuple[str, Grade]]:
     deadline, price = time.time() + seconds, await jup.sol_usd()
-    snaps = await dex.snapshots(list(dict.fromkeys([*await dex.trending(), *extra])))
-    pools = sorted((s for s in snaps.values() if s.pair and (s.liquidity_usd or 0) > 30000),
-                   key=lambda s: -s.volume_m5)
     good: list[tuple[str, Grade]] = []
     seen: set[str] = set()
-    for snap in pools:
-        if time.time() > deadline or len(good) >= want:
-            break
+
+    def done() -> bool:
+        return time.time() > deadline or len(good) >= want
+
+    while not done():
+        round_start = time.time()
         try:
-            wallets = await traders_of(rpc, snap.pair, snap.mint, price)
+            snaps = await dex.snapshots(list(dict.fromkeys([*await dex.trending(), *extra])))
         except HttpError as e:
             log.warning("%s", e)
-            continue
-        log.info("%s: %d traders", snap.symbol, len(set(wallets)))
-        for w in dict.fromkeys(wallets):
-            if w in seen or time.time() > deadline or len(good) >= want:
-                continue
-            seen.add(w)
+            snaps = {}
+        pools = sorted((s for s in snaps.values() if s.pair and organic(s)), key=lambda s: -s.volume_m5)
+        log.info("searching %d coins: %s", len(pools), ", ".join(s.symbol for s in pools))
+        for snap in pools:
+            if done():
+                break
             try:
-                if not human_pace(await rpc.signatures(w, 1000)):
-                    continue
-                if not promising(grade(await history(rpc, w, QUICK, price), time.time())):
-                    continue
-                g = grade(await history(rpc, w, transactions, price), time.time())
+                wallets = [w for w in dict.fromkeys(await traders_of(rpc, snap.pair, snap.mint, price))
+                           if w not in seen]
             except HttpError as e:
                 log.warning("%s", e)
                 continue
-            log.info("%s: %s", w, "PASSED" if g.ok else "; ".join(g.reasons))
-            if g.ok:
-                good.append((w, g))
+            log.info("%s: %d new traders", snap.symbol, len(wallets))
+            for w in wallets:
+                if done():
+                    break
+                seen.add(w)
+                try:
+                    if g := await examine(rpc, w, transactions, price):
+                        good.append((w, g))
+                except HttpError as e:
+                    log.warning("%s", e)
+        if not done():
+            await asyncio.sleep(max(0, 60 - (time.time() - round_start)))
     log.info("looked at %d wallets, %d passed", len(seen), len(good))
     return sorted(good, key=lambda x: x[1].realized_sol - x[1].stuck_sol, reverse=True)

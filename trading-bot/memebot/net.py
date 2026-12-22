@@ -30,8 +30,8 @@ class Limiter:
 
     def slow_down(self) -> None:
         """The server said 'too many requests': pause everyone, then go slower."""
-        self.gap = min(self.gap * 1.5, max(5.0, self.base))
-        self.next = max(self.next, time.monotonic() + 8)
+        self.gap = min(self.gap * 1.3, max(2.5, self.base))
+        self.next = max(self.next, time.monotonic() + 4)
 
     def speed_up(self) -> None:
         self.gap = max(self.base, self.gap * 0.98)

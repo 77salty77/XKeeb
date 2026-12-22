@@ -17,7 +17,7 @@ from memebot.broker import TradeFailed, load_keypair, sign
 from memebot.chain import Swap, grade, parse_swap
 from memebot.config import (LAMPORTS, LIVE_PHRASE, Config, ConfigError, Exits, Leader, Secrets,
                             _merge, load_config, load_secrets, validate)
-from memebot.discover import human_pace, promising, traders_of
+from memebot.discover import find, human_pace, organic, promising, traders_of
 from memebot.engine import Engine
 from memebot.feeds import (CopyFeed, NewsFeed, SnipeFeed, SocialFeed, addresses, parse_feed,
                            scalp_ok, tone)
@@ -116,7 +116,8 @@ class World:
                 "tokenAmount": {"amount": str(self.tokens)}}}}}}] if self.tokens else []}
         if method == "getSignaturesForAddress":
             until, out = params[1].get("until"), []
-            for s in self.sigs:
+            start = [s["signature"] for s in self.sigs].index(params[1]["before"]) + 1 if "before" in params[1] else 0
+            for s in self.sigs[start:]:
                 if s["signature"] == until:
                     break
                 out.append(s)
@@ -542,6 +543,8 @@ def test_discovery_filters():
     assert human_pace([{"blockTime": now - i * 3600} for i in range(100)])
     assert not human_pace([{"blockTime": now - i} for i in range(1000)])
     assert not human_pace([{"blockTime": now}] * 5)
+    busy = dict(liquidity_usd=60000, buys_m5=1200, sells_m5=300)
+    assert not organic(Snapshot(MINT, volume_m5=4000, **busy)) and organic(Snapshot(MINT, volume_m5=90000, **busy))
     assert promising(grade(trades(5), 10 ** 6))
     assert not promising(grade(trades(5, gain=-0.2), 10 ** 6))
 
@@ -578,3 +581,24 @@ async def test_http_slows_down_when_throttled_and_gives_up_on_real_errors(monkey
     answers[:] = [(429, b"")]
     with pytest.raises(HttpError):  # a trade is sent once, whatever the answer
         await h.fetch("https://x.test/", limiter=limiter, tries=1)
+
+
+async def test_whole_search_recommends_only_good_wallets(world, monkeypatch):
+    e, now = engine(world), time.time()
+    world.sigs = [{"signature": f"{i}{side}", "blockTime": now - i * 7200} for i in range(15) for side in "sb"]
+    for i in range(15):
+        for side, before, after, money in (("b", 0, 1000, -LAMPORTS), ("s", 1000, 0, 2 * LAMPORTS)):
+            t = tx(WALLET, before, after, money, ts=now - i * 7200 + (600 if side == "s" else 0))
+            t["transaction"]["message"]["accountKeys"] = [{"pubkey": WALLET, "signer": True}, {"pubkey": "x"}]
+            for rows in ("preTokenBalances", "postTokenBalances"):  # a different coin each time
+                t["meta"][rows] = [{**b, "mint": f"coin{i}" if i and b["mint"] == MINT else b["mint"]}
+                                   for b in t["meta"][rows]]
+            world.txs[f"{i}{side}"] = t
+
+    async def trending():
+        return [MINT]
+    monkeypatch.setattr(e.dex, "trending", trending)
+    monkeypatch.setattr(DexScreener, "parse", staticmethod(lambda p: Snapshot(
+        MINT, pair="pool", liquidity_usd=9e4, volume_m5=9e4, buys_m5=90)))
+    (wallet, g), = await find(e.rpc, e.jup, e.dex, 200, 5, want=1)
+    assert wallet == WALLET and g.tokens_closed == 15 and g.realized_sol == pytest.approx(15)

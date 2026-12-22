@@ -115,7 +115,10 @@ def grade(swaps: list[Swap], now: float) -> Grade:
     return g
 
 
-async def history(rpc: Rpc, wallet: str, count: int, sol_usd: float) -> list[Swap]:
+async def history(rpc: Rpc, wallet: str, count: int, sol_usd: float,
+                  cache: dict | None = None) -> list[Swap]:
+    """`cache` lets a longer second look reuse what a shorter first look already read."""
+    cache = {} if cache is None else cache
     sigs: list[dict] = []
     while len(sigs) < count:
         page = await rpc.signatures(wallet, min(1000, count - len(sigs)),
@@ -126,7 +129,9 @@ async def history(rpc: Rpc, wallet: str, count: int, sol_usd: float) -> list[Swa
     swaps = []
     for s in sigs:
         if not s.get("err"):
-            swap = parse_swap(await rpc.transaction(s["signature"]), wallet, sol_usd)
-            if swap:
-                swaps.append(swap)
+            sig = s["signature"]
+            if sig not in cache:
+                cache[sig] = parse_swap(await rpc.transaction(sig), wallet, sol_usd)
+            if cache[sig]:
+                swaps.append(cache[sig])
     return swaps
