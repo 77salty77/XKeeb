@@ -620,3 +620,21 @@ async def test_reading_a_record_survives_being_cut_off(world, monkeypatch):
     failures[:] = [403]
     with pytest.raises(HttpError):  # a refusal is not a hiccup
         await chain.history(e.rpc, WALLET, 10, 200)
+
+
+async def test_spam_does_not_hide_real_trades(world):
+    e, now = engine(world), time.time()
+    spam = [{"signature": f"spam{i}", "blockTime": now - i} for i in range(200)]
+    trade = {"signature": "real", "blockTime": now - 500}
+    lists = {WALLET: [*spam, trade], chain.money_account(WALLET, USDC): [trade], chain.money_account(WALLET, WSOL): []}
+    world.txs = {s["signature"]: tx(WALLET, 0, 1000, 0) for s in spam} | {"real": tx(WALLET, 0, 1000, 0, usdc=-10 ** 8)}
+
+    async def signatures(address, limit, until=None, before=None):
+        return lists[address]
+    e.rpc.signatures = signatures
+    cache = {}
+    assert [s.side for s in await chain.history(e.rpc, WALLET, 50, 200, cache)] == ["buy"]
+    assert len(cache) <= chain.SAMPLE + 1  # almost no spam was read
+    # A wallet that pays in plain SOL is not misjudged: everything is read instead.
+    world.txs = {k: tx(WALLET, 0, 1000, -LAMPORTS) for k in world.txs}
+    assert len(await chain.history(e.rpc, WALLET, 50, 200)) == 50

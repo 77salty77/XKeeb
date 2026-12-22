@@ -3,13 +3,19 @@ from __future__ import annotations
 
 import asyncio
 import statistics
+import time
 from dataclasses import asdict, dataclass
+
+from solders.pubkey import Pubkey
 
 from .config import LAMPORTS
 from .net import HttpError
-from .services import MONEY, STABLES, WSOL, Rpc
+from .services import MONEY, STABLES, USDC, WSOL, Rpc
 
 PAUSE_S = 20
+SAMPLE = 25
+TOKEN_PROGRAM = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+ATA_PROGRAM = "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL"
 
 
 @dataclass
@@ -131,23 +137,50 @@ async def patiently(call, *args, **kw):
     return await call(*args, **kw)
 
 
-async def history(rpc: Rpc, wallet: str, count: int, sol_usd: float,
-                  cache: dict | None = None) -> list[Swap]:
-    """`cache` lets a longer second look reuse what a shorter first look already read."""
-    cache = {} if cache is None else cache
-    sigs: list[dict] = []
-    while len(sigs) < count:
-        page = await patiently(rpc.signatures, wallet, min(1000, count - len(sigs)),
-                               before=sigs[-1]["signature"] if sigs else None)
-        if not page:
+def money_account(wallet: str, mint: str) -> str:
+    seeds = [bytes(Pubkey.from_string(x)) for x in (wallet, TOKEN_PROGRAM, mint)]
+    return str(Pubkey.find_program_address(seeds, Pubkey.from_string(ATA_PROGRAM))[0])
+
+
+async def pages(rpc: Rpc, address: str, since: float, most: int = 10_000) -> list[dict]:
+    """Successful transactions, newest first, back to `since`."""
+    out: list[dict] = []
+    before = None
+    while len(out) < most:
+        page = await patiently(rpc.signatures, address, 1000, before=before)
+        out += page
+        if len(page) < 1000 or (page[-1].get("blockTime") or 0) < since:
             break
-        sigs += page
-    swaps = []
-    for s in sigs:
-        if not s.get("err"):
-            sig = s["signature"]
+        before = page[-1]["signature"]
+    return [s for s in out if not s.get("err") and (s.get("blockTime") or since) >= since]
+
+
+async def history(rpc: Rpc, wallet: str, count: int, sol_usd: float, cache: dict | None = None,
+                  days: float = 30) -> list[Swap]:
+    """The wallet's latest trades, reading at most `count` likely ones from the last `days`.
+
+    Known traders are flooded with spam coins. A real trade touches the wallet and its USDC or
+    wrapped-SOL account together, which spam does not, so only those are read. Some apps pay
+    in plain SOL, so a sample of the rest is checked too; if it holds trades, everything is read.
+    `cache` lets a longer second look reuse what a shorter first look already read.
+    """
+    cache = {} if cache is None else cache
+
+    async def read(sigs: list[str]) -> list[Swap]:
+        for sig in sigs:
             if sig not in cache:
                 cache[sig] = parse_swap(await patiently(rpc.transaction, sig), wallet, sol_usd)
-            if cache[sig]:
-                swaps.append(cache[sig])
-    return swaps
+        return [cache[s] for s in sigs if cache[s]]
+
+    everything = [s["signature"] for s in await pages(rpc, wallet, time.time() - days * 86400)]
+    if len(everything) <= count:
+        return await read(everything)
+    since = time.time() - days * 86400
+    money: set[str] = set()
+    for mint in (USDC, WSOL):
+        money |= {s["signature"] for s in await pages(rpc, money_account(wallet, mint), since)}
+    likely = [s for s in everything if s in money]
+    rest = [s for s in everything if s not in money]
+    if await read(rest[::max(1, len(rest) // SAMPLE)][:SAMPLE]):
+        return await read(everything[:count])
+    return await read(likely[:count])
