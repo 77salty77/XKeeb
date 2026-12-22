@@ -167,7 +167,14 @@ class DexScreener:
             volume_m5=num((p.get("volume") or {}).get("m5")),
             buys_m5=int(num(m5.get("buys"))), sells_m5=int(num(m5.get("sells"))),
             change_m5=num(change.get("m5")), change_h1=num(change.get("h1")),
-            age_min=(time.time() - created) / 60 if created else 0)
+            age_min=(time.time() - created) / 60 if created else 0,
+            name=str(base.get("name", ""))[:60], created=created,
+            volume_h24=num((p.get("volume") or {}).get("h24")),
+            change_h24=None if change.get("h24") is None else num(change["h24"]))
+
+    async def search(self, text: str) -> list[Snapshot]:
+        r = await self.http.json(f"{self.BASE}/latest/dex/search", params={"q": text}, limiter=self.pairs_limit)
+        return [self.parse(p) for p in r.get("pairs") or [] if p.get("chainId") == "solana"]
 
     async def trending(self) -> list[str]:
         mints: dict[str, None] = {}

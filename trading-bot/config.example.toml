@@ -5,6 +5,12 @@ mode = "paper"            # "paper" or "live"
 database = "memebot.db"
 
 # ---- Jarvis, the control screen at http://127.0.0.1:8777 ----
+# Looks for coins that match the stories in stories.toml, scores them and tracks its own hit rate.
+# It only researches. It never buys.
+[radar]
+enabled = true
+every_min = 60
+
 [jarvis]
 enabled = true
 call_me = "boss"

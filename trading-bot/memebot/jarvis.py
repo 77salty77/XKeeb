@@ -178,8 +178,18 @@ class Jarvis:
                 "positions": rows(self.store.open_positions()),
                 "trades": rows(self.store._positions("status='closed' ORDER BY closed DESC LIMIT 30")),
                 "need": self.e.cfg.learning.live_min_trades, "lucky": LUCKY,
-                "leaders": self.followed(), "fomo": self.fomo, "last": self.events.count,
+                "leaders": self.followed(), "fomo": self.fomo, "radar": self.radar_state(), "last": self.events.count,
                 "events": [x for x in self.events.lines if x["id"] > after]}
+
+    def radar_state(self) -> dict:
+        r = self.store.get("radar")
+        if not r:
+            return {}
+        keep = ("symbol", "mint", "story", "average", "against", "market_cap", "good")
+        picks = [{k: p[k] for k in ("symbol", "ts", "price", "last", "state")} for p in self.e.radar.rows("shown=1")[:8]]
+        return {"ts": r["ts"], "coins": [{k: c[k] for k in keep} for c in r["top"] or r["near"]],
+                "good": bool(r["top"]), "watch": r["watch"], "stories": len(r["stories"]), "picks": picks,
+                "hits": self.e.radar.lessons()["hits"]}
 
     # -- commands --
     def job(self, coro) -> None:
@@ -240,6 +250,13 @@ class Jarvis:
         if has("real money", "go live", "live mode"):
             return ("I cannot switch on real money. You do that by hand, in the files, and that is deliberate. "
                     + self.report())
+        m = re.match(r"(?:please )?watch for (.{2,40}?)(?: because (.+))?$", text.strip(" ."), re.I)
+        if m and not found:
+            self.e.radar.add(m.group(1).strip(), (m.group(2) or "").strip())
+            return f"{sayable(m.group(1))} is on the watchlist. I look for a coin with that name on every scan."
+        m = re.match(r"stop watching for (.{2,40})$", text.strip(" ."), re.I)
+        if m:
+            return "Removed it." if self.e.radar.drop(m.group(1)) else "That is not one you added. Edit stories dot toml instead."
         if has("sell", "dump", "liquidate") and has("all", "everything", "sell-all"):
             n = len(self.store.open_positions())
             if not n:
@@ -301,6 +318,13 @@ class Jarvis:
             return text + (f". I pick each size myself: around {r.trade_pct:.0f} percent, more for what works and less "
                            f"for what does not, never above {r.max_trade_pct:.0f} percent or {r.max_trade_sol} SOL, and "
                            f"never so small that fees eat it." if r.auto_size else f". Trades are a fixed {r.trade_sol} SOL.")
+        if has("radar", "scan", "scanning") or has("news") and has("coin", "coins", "check", "new"):
+            if has("scan", "scanning", "check", "now", "run"):
+                self.job(self.scan())
+                return "Scanning the stories now. It takes a minute or two."
+            return self.radar_line()
+        if has("scoreboard", "hit rate", "picks", "watchlist"):
+            return self.radar_line()
         if has("position", "positions", "holding", "open", "own"):
             ps = self.store.open_positions()
             return "; ".join(f"{sayable(p.note or 'a coin')} {p.pnl / LAMPORTS:+.3f} SOL" for p in ps) + "." if ps \
@@ -315,7 +339,24 @@ class Jarvis:
         if has("hello", "hi", "hey", "jarvis", "thanks"):
             return f"At your service, {self.cfg.call_me}."
         return ("I can: report, show positions, explain skips, pause, resume, sell everything, check a coin address, "
-                "vet or follow a trader's wallet, and watch your fomo wallet.")
+                "vet or follow a trader's wallet, watch your fomo wallet, scan the news, and watch for a coin name.")
+
+    async def scan(self) -> None:
+        try:
+            await self.e.radar.scan()
+        except HttpError as e:
+            log.warning("ALERT: The news scan failed. %s", e)
+            return
+        log.info("ALERT: %s", self.radar_line())
+
+    def radar_line(self) -> str:
+        r, l = self.store.get("radar"), self.e.radar.lessons()
+        if not r:
+            return "No scan yet. Say scan the news."
+        text = "; ".join(f"{sayable(c['symbol'])} scores {c['average']:.1f} for {c['story']}" for c in r["top"])
+        text = f"{text}. None of these is a sure thing." if text else "Nothing good right now."
+        tally = f" Scoreboard: {l['hits']} of {l['picks']} picks doubled." if l["picks"] else " No finished picks yet."
+        return f"{text} I checked {r['checked']} coins for {len(r['stories'])} stories.{tally}"
 
     async def refresh_quietly(self) -> None:
         try:

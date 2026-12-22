@@ -149,6 +149,14 @@ class Jarvis:
 
 
 @dataclass
+class Radar:
+    enabled: bool = True
+    every_min: float = 60
+    stories: str = "stories.toml"
+    coins_per_story: int = 3
+
+
+@dataclass
 class Config:
     mode: str = "paper"
     database: str = "memebot.db"
@@ -162,6 +170,7 @@ class Config:
     social: Social = field(default_factory=Social)
     news: News = field(default_factory=News)
     jarvis: Jarvis = field(default_factory=Jarvis)
+    radar: Radar = field(default_factory=Radar)
 
     @property
     def live(self) -> bool:
@@ -219,6 +228,8 @@ def validate(cfg: Config) -> Config:
     for name in ("trade_pct", "max_trade_pct", "max_exposure_pct", "daily_loss_pct", "max_fee_pct"):
         if not 0 < getattr(r, name) <= 100:
             raise ConfigError(f"risk.{name} must be 0-100")
+    if cfg.radar.every_min < 10:
+        raise ConfigError("radar.every_min cannot be below 10")
     if r.reserve_sol < 0:
         raise ConfigError("risk.reserve_sol cannot be negative")
     for name in ("copy", "snipe", "scalp", "social", "news"):
@@ -235,7 +246,7 @@ def load_config(path: str | Path = "config.toml") -> Config:
     if not path.exists():
         raise ConfigError(f"{path} not found. Run: cp config.example.toml {path}")
     try:
-        data = tomllib.loads(path.read_text())
+        data = tomllib.loads(path.read_text("utf-8"))
     except tomllib.TOMLDecodeError as e:
         raise ConfigError(f"{path}: {e}") from None
     return validate(_merge(Config(), data, ""))
@@ -245,7 +256,7 @@ def load_secrets(env_file: str | Path = ".env") -> Secrets:
     values: dict[str, str] = {}
     p = Path(env_file)
     if p.exists():
-        for line in p.read_text().splitlines():
+        for line in p.read_text("utf-8").splitlines():
             line = line.strip()
             if line and not line.startswith("#") and "=" in line:
                 k, v = line.split("=", 1)

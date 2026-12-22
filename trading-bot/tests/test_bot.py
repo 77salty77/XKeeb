@@ -2,6 +2,7 @@
 import asyncio
 import base64
 import time
+from pathlib import Path
 
 import pytest
 from solders.hash import Hash
@@ -818,3 +819,96 @@ async def test_used_up_practice_account_is_refilled_and_counted(world, caplog):
     assert e.store.get("paper_refills") == 1 and "used up" in caplog.text
     assert "running dry 1 time" in await Jarvis(e).answer("how big are your trades?")
     assert Jarvis(e).book(True)["account"] == pytest.approx(0.32, abs=0.01)
+
+
+# ---------- news radar ----------
+class FakeMarket:
+    def __init__(self, *snaps):
+        self.snaps, self.price = list(snaps), {}
+
+    async def search(self, text):
+        return self.snaps
+
+    async def snapshots(self, mints):
+        return {s.mint: s for s in self.snaps if s.mint in mints and s.price_usd}
+
+
+class FakeRug:
+    def __init__(self, **over):
+        self.r = {"score_normalised": 1, "totalHolders": 900, "markets": [{"lp": {"lpLockedPct": 100, "baseUSD": 5}}],
+                  "topHolders": [{"owner": f"o{i}", "address": f"a{i}", "pct": 2.5 - i / 5} for i in range(10)]} | over
+
+    async def report(self, mint):
+        return self.r
+
+
+def coin(**over):
+    from memebot.models import Snapshot
+    return Snapshot(**(dict(mint=MINT, symbol="RUPEE", name="Rupee", pair="P", liquidity_usd=60000, market_cap_usd=400000,
+                            price_usd=1.0, volume_h24=90000, change_h24=20, created=time.time() - 86400) | over))
+
+
+def radar(tmp_path, market, rug, event=9):
+    from memebot.config import Radar as Cfg, SafetyCfg
+    from memebot.radar import Radar
+    from memebot.store import Store
+    f = tmp_path / "stories.toml"
+    f.write_text(f'[[story]]\nstage="coming"\ntitle="Zelda"\nnames=["Rupee"]\nevent={event}\nwhen=2027-04-30\n')
+    r = Radar(Cfg(stories=str(f)), SafetyCfg(), Store(":memory:"), None, market, rug)
+    r.gecko.off_until = float("inf")
+    return r
+
+
+async def test_radar_picks_a_clean_coin_and_keeps_score(tmp_path):
+    market = FakeMarket(coin())
+    r = radar(tmp_path, market, FakeRug())
+    out = await r.scan()
+    assert [c["mint"] for c in out["top"]] == [MINT] and not out["top"][0]["flags"]
+    assert out["top"][0]["change7"] is None  # no price history here: said, not guessed
+    market.snaps[0].price_usd = 2.1
+    out = await r.scan()
+    assert r.lessons()["hits"] == 1 and "RUPEE was a hit" in out["new"]
+    from memebot.radar import report
+    text = report(out, r.rows(), r.lessons())
+    assert "hit rate 1 of 1" in text and "7 days not found" in text and MINT in text
+
+
+async def test_radar_counts_misses_and_vanished_coins(tmp_path):
+    market = FakeMarket(coin())
+    r = radar(tmp_path, market, FakeRug())
+    await r.scan()
+    r.store.db.execute("UPDATE picks SET ts=ts-?", (8 * 86400,))
+    market.snaps[0].price_usd = 50  # doubled, but after the seven days
+    await r.settle()
+    assert [p["state"] for p in r.rows()] == ["miss"]
+
+
+@pytest.mark.parametrize("snap,rug,flag", [
+    ({}, {"mintAuthority": "x"}, "mint"), ({}, {"freezeAuthority": "x"}, "freeze"),
+    ({}, {"markets": [{"lp": {"lpLockedPct": 10}}]}, "unlocked"), ({}, {"graphInsidersDetected": 12}, "linked"),
+    ({}, {"topHolders": [{"owner": f"o{i}", "address": "a", "pct": 0.9} for i in range(12)]}, "linked"),
+    ({}, {"topHolders": [{"owner": "o", "address": "a", "pct": 96.5}]}, "whales"),
+    ({}, {"totalHolders": 7}, "empty"), ({"liquidity_usd": 0.00002}, {}, "thin")])
+async def test_radar_never_picks_a_coin_with_a_serious_flag(tmp_path, snap, rug, flag):
+    r = radar(tmp_path, FakeMarket(coin(**snap)), FakeRug(**rug), event=10)
+    out = await r.scan()
+    assert not out["top"] and flag in out["near"][0]["flags"]
+    assert not r.lessons()["picks"] and r.rows()[0]["shown"] == 0  # followed quietly, to test the bar
+
+
+async def test_radar_flags_a_coin_that_already_ran(tmp_path):
+    out = await radar(tmp_path, FakeMarket(coin(change_h24=1200)), FakeRug(), event=10).scan()
+    assert "ran" in out["near"][0]["flags"] and not out["top"]
+
+
+async def test_watch_for_a_name_by_voice(world):
+    j = Jarvis(engine(world))
+    assert "on the watchlist" in await j.answer("Watch for Dacity Coin because GTA is out")
+    assert j.store.get("stories")[0]["why"] == "GTA is out"
+    assert await j.answer("stop watching for dacity coin") == "Removed it."
+    assert "No scan yet" in await j.answer("scoreboard")
+
+
+def test_shipped_stories_are_valid():
+    from memebot.radar import load_stories
+    assert len(load_stories(Path(__file__).parent.parent / "stories.toml")) > 10

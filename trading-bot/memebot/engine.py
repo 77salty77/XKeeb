@@ -12,6 +12,7 @@ from .feeds import CopyFeed, NewsFeed, ScalpFeed, SnipeFeed, SocialFeed
 from .learner import Learner
 from .models import ExitSignal, Position, Signal
 from .net import Http, HttpError
+from .radar import Radar
 from .risk import Refused, RiskManager
 from .safety import Safety, Unsafe
 from .services import WSOL, DexScreener, Jupiter, NoRoute, Rpc, RugCheck
@@ -32,7 +33,9 @@ class Engine:
         self.rpc = Rpc(http, secrets.rpc_url)
         self.jup = Jupiter(http, secrets.jupiter_key)
         self.dex = DexScreener(http)
-        self.safety = Safety(cfg.safety, self.rpc, self.jup, self.dex, RugCheck(http))
+        self.rug = RugCheck(http)
+        self.safety = Safety(cfg.safety, self.rpc, self.jup, self.dex, self.rug)
+        self.radar = Radar(cfg.radar, cfg.safety, store, http, self.dex, self.rug)
         self.risk = RiskManager(cfg.risk, store)
         self.learner = Learner(cfg.learning, store)
         self.paper = PaperBroker(cfg.risk, self.jup, store)
@@ -285,5 +288,7 @@ class Engine:
             if self.cfg.jarvis.enabled:
                 from .jarvis import Jarvis
                 tg.create_task(self.keep_running("jarvis", Jarvis(self)))
+            if self.cfg.radar.enabled:
+                tg.create_task(self.keep_running("radar", self.radar))
             for name, feed in self.feeds().items():
                 tg.create_task(self.keep_running(name, feed))

@@ -167,6 +167,16 @@ async def doctor(cfg, secrets) -> int:
     return 1 if failed else 0
 
 
+async def radar(cfg, store) -> int:
+    from .radar import Radar, report
+    from .services import DexScreener, RugCheck
+    async with Http() as http:
+        r = Radar(cfg.radar, cfg.safety, store, http, DexScreener(http), RugCheck(http))
+        print("scanning, this takes a minute or two...\n")
+        print(report(await r.scan(), r.rows(), r.lessons()))
+    return 0
+
+
 async def run(cfg, secrets, store) -> None:
     from .engine import Engine
     async with Http() as http:
@@ -178,7 +188,7 @@ def main(argv=None) -> None:
     ap.add_argument("--config", default="config.toml")
     sub = ap.add_subparsers(dest="cmd", required=True)
     for name, text in [("run", "start the bot"), ("status", "profit, positions and what it has learned"),
-                       ("doctor", "test every connection"), ("stop", "open no new trades"),
+                       ("doctor", "test every connection"), ("radar", "scan the news stories for coins"), ("stop", "open no new trades"),
                        ("resume", "allow trades again and reset the total loss limit"),
                        ("sell-all", "stop, and sell everything (the bot must be running)")]:
         sub.add_parser(name, help=text)
@@ -203,6 +213,8 @@ def main(argv=None) -> None:
         store = Store(cfg.database)
         if a.cmd == "status":
             status(cfg, store)
+        elif a.cmd == "radar":
+            sys.exit(asyncio.run(radar(cfg, store)))
         elif a.cmd == "stop":
             store.set("halt", True)
             print("no new trades; open ones are still managed")

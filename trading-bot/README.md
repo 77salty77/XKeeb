@@ -9,7 +9,7 @@ whether it makes anything. Only ever fund it with money you can lose completely.
 ## Start (needs Python 3.11 or newer)
 
 - **Mac or Linux:** run `./start.sh`
-- **Windows:** double-click `start.bat`
+- **Windows:** double-click `start.bat`. It offers to install Python if you do not have it.
 
 That installs what it needs, creates your `config.toml` and `.env`, tests every connection and
 starts paper trading. It needs no accounts or keys. **Jarvis** opens in your browser at http://127.0.0.1:8777.
@@ -43,6 +43,18 @@ Type, press a button, or click **Speak** (Chrome and Edge). Try:
 It understands commands like these; it is not a chatbot. It only answers on your own computer,
 and it cannot switch on real money, raise a limit or see a key. When you click Speak, your
 browser may send the audio to its maker (Google or Microsoft) to turn it into text.
+
+## News radar
+
+Every hour it looks for coins that match the stories in `stories.toml`, checks each one for red
+flags and scores it 1-10 on event size, name match, how early it is and safety. Anything averaging
+7 or more **without a serious red flag** becomes a pick, and every pick goes on a scoreboard: a hit
+doubled within 7 days, everything else is a miss. Near misses are followed too, which shows whether
+the bar is right. After 10 results it starts trusting the more useful parts of the score more.
+
+It only researches and never buys. It does not discover stories by itself: add them to
+`stories.toml`, or tell Jarvis "watch for NAME because REASON". See everything with
+`python -m memebot radar`, or say "Scan the news".
 
 ## Trade sizes
 

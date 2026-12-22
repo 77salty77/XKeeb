@@ -1,0 +1,204 @@
+# Stories the news radar looks for. Edit freely; it is read again on every scan.
+# stage: breaking (hours), building (this week), coming (has a date)
+# event: how big it is, 1-10. That one is a judgement, everything else is looked up.
+# Last researched: 2026-12-22
+
+[[story]]
+stage = "breaking"
+title = "Starship Flight 16 catch"
+names = ["Starship", "Mechazilla", "Chopsticks", "Ship 43"]
+event = 8
+when = 2026-12-22
+ends = "Within a day or two of the ship catch attempt on Dec 22"
+why = "The booster was caught on Dec 21, and catching booster and ship on one flight would be a first."
+wrong = "The ship catch is called off or fails, or nobody trades a Starship coin after it."
+source = "https://www.space.com/space-exploration/launches-spacecraft/spacex-starship-flight-16-ship-upper-stage-chopsticks-catch-starbase"
+
+[[story]]
+stage = "breaking"
+title = "SpaceX shares for kids"
+names = ["Shareholder Kids", "SpaceX Kids"]
+event = 6
+ends = "A few days, unless a start date is announced"
+why = "Elon Musk posted on Dec 21 that children with accounts will get two SpaceX shares a month."
+wrong = "No launch date or details follow."
+source = "https://x.com/elonmusk/status/2135050659636400221"
+
+[[story]]
+stage = "breaking"
+title = "Sandhill cranes vs the SpaceX data center"
+names = ["Cranes Against SpaceX", "Sandhill Crane"]
+event = 4
+ends = "A few days"
+why = "A planned SpaceX data center in Arizona sits next to a wetland where the cranes spend the winter."
+wrong = "It stays local news and Elon Musk never mentions it."
+source = "https://www.yahoo.com/news/us/articles/sandhill-cranes-return-arizona-wade-120235911.html"
+
+[[story]]
+stage = "breaking"
+title = "George the escaped chimp"
+names = ["George The Chimp", "George The Chimpanzee"]
+event = 4
+ends = "Within days: he is already back home"
+why = "He got through two electric fences on Dec 19, crossed a highway, then walked back to a caregiver."
+wrong = "No new video or national coverage appears."
+source = "https://chimpsnw.org/2026/12/an-unexpected-update-about-george/"
+
+[[story]]
+stage = "building"
+title = "Avengers: Doomsday record opening"
+names = ["Avengers Doomsday", "Doomsday", "Dunesday"]
+event = 9
+ends = "Early January, as the box office cools"
+why = "It had the biggest US opening weekend ever, about $365 million."
+wrong = "Its coins stay flat even while the film breaks records."
+source = "https://variety.com/2026/film/box-office/avengers-doomsday-box-office-opening-weekend-record-dune-3-debut-1236980530/"
+
+[[story]]
+stage = "building"
+title = "Dario Amodei's horse Calypso"
+names = ["Claudeligula", "Calypso"]
+event = 5
+ends = "Fading: the joke started in mid-December"
+why = "A parody account for the horse passed 30,000 followers."
+wrong = "The account goes quiet."
+source = "https://decrypt.co/385085/dario-amodei-consults-horse-big-decisions-internet-having-field-day"
+
+[[story]]
+stage = "building"
+title = "Pablo the baby spider monkey"
+names = ["Pablo The Monkey", "Baby Pablo", "Pablo Monkey"]
+event = 4
+ends = "Unknown: it depends on new videos from the zoo"
+why = "People compare him to Punch, the viral monkey who died on Dec 11."
+wrong = "The zoo posts no new videos."
+source = "https://udayavani.com/viral-news/baby-monkey-pablo-clinging-to-plush-toy-in-mexican-zoo-reminds-internet-of-punch-935620?lang=en"
+
+[[story]]
+stage = "building"
+title = "Saberspark memes"
+names = ["Saberspark"]
+event = 3
+ends = "A week or two"
+why = "'New Cartoon Crush Unlocked' spread on TikTok from Dec 13."
+wrong = "The joke has moved on by January."
+source = "https://knowyourmeme.com/newsfeed/trending"
+
+[[story]]
+stage = "building"
+title = "Claudia the AI pop singer"
+names = ["Claudia"]
+event = 6
+ends = "Unknown: it moves when Elon Musk posts about her"
+why = "Musk has shared her videos, and the coin jumped each time."
+wrong = "New videos come out and the price does not react."
+source = "https://www.kucoin.com/news/flash/elon-musk-supports-open-source-ai-ip-claudia-token-surges-40"
+
+[[story]]
+stage = "building"
+title = "Pilly, a pill mascot for Pump.fun"
+names = ["Santa Pilly", "Pilly"]
+event = 4
+when = 2026-12-25
+ends = "Christmas Day for the Santa version"
+why = "Traders hope it becomes the official Pump.fun mascot. That is not confirmed."
+wrong = "Pump.fun picks another mascot or says nothing."
+source = "https://pump.fun/coin/5b5prUum7FHfEhbsAkv2Y5SLxNu8xsg9p6PNhJ2kpump"
+
+[[story]]
+stage = "building"
+title = "GTA 6 in-game money and brands"
+names = ["DacityCoin", "DCTY", "SixBux"]
+event = 7
+ends = "The first wave is over. The online mode, reported for summer 2027 at the earliest, is the next one."
+why = "In-game money called DacityCoin already made one coin famous in November."
+wrong = "Rockstar announces the online mode and the coin does not move."
+source = "https://www.forbes.com/sites/brianmazique/2026/12/15/gta-5-got-gta-online-two-weeks-after-launch-sources-say-gta-6s-online-mode-might-not-arrive-until-summer-2027/"
+
+[[story]]
+stage = "coming"
+title = "CES 2027 and Samsung's humanoid robot"
+names = ["Samsung Robot", "CES 2027"]
+event = 5
+when = 2027-01-06
+ends = "Jan 9, when CES closes"
+why = "Samsung reportedly plans to show its first humanoid robot. A funny robot name could catch on."
+wrong = "The robot has a dull name or does not appear."
+source = "https://news.linxi.com.au/news/samsung-reportedly-targets-ces-2027-for-humanoid-robot-prototype"
+
+[[story]]
+stage = "coming"
+title = "Air Bud Returns"
+names = ["Air Bud"]
+event = 5
+when = 2027-01-22
+ends = "About a week after release"
+why = "A famous basketball-playing dog returns, and dogs are the oldest meme coin theme."
+wrong = "The film moves, or the trailer gets little attention. Only one source gave this date."
+source = "https://geekvibesnation.com/most-anticipated-movies-2027/"
+
+[[story]]
+stage = "coming"
+title = "Lunar New Year, Year of the Fire Goat"
+names = ["Fire Goat", "Year of the Goat"]
+event = 7
+when = 2027-02-06
+ends = "Feb 6 to Feb 20"
+why = "It happens once every 60 years, and G.O.A.T. is already a meme."
+wrong = "No single goat coin stands out by mid-January."
+source = "https://www.russh.com/year-of-the-goat-2027/"
+
+[[story]]
+stage = "coming"
+title = "Super Bowl LXI, Jay-Z halftime"
+names = ["Halftime", "Super Bowl LXI"]
+event = 8
+when = 2027-02-14
+ends = "The Monday after"
+why = "The moment nobody expects becomes the meme. The name is not known until it happens."
+wrong = "Nothing in the show goes viral."
+source = "https://www.fox10phoenix.com/news/jay-z-confirmed-perform-super-bowl-lxi-halftime-show"
+
+[[story]]
+stage = "coming"
+title = "God of War Laufey"
+names = ["Laufey"]
+event = 6
+when = 2027-02-16
+ends = "About two weeks after release"
+why = "A big PlayStation release with a one-word name."
+wrong = "It is delayed, or no coin gets real trading before release."
+source = "https://www.dexerto.com/gaming/2027-video-game-release-calendar-new-games-3435946/"
+
+[[story]]
+stage = "coming"
+title = "The Legend of Zelda movie"
+names = ["Rupee", "Hyrule", "Korok", "Epona"]
+event = 8
+when = 2027-04-30
+ends = "One to two weeks after release"
+why = "Rupees are in-game money, the same pattern as DacityCoin."
+wrong = "The film moves, or the trailers feature something else."
+source = "https://nerdsnack.com/every-big-geek-movie-2027-release-dates/"
+
+[[story]]
+stage = "coming"
+title = "Shrek 5"
+names = ["Shrek"]
+event = 8
+when = 2027-06-30
+ends = "One to two weeks after release"
+why = "Shrek has been a meme for twenty years. Sources disagree on the exact date."
+wrong = "It is delayed again."
+source = "https://www.directv.com/insider/new-kids-movies/"
+
+[[story]]
+stage = "coming"
+title = "A Minecraft Movie Squared"
+names = ["Chicken Jockey", "Minecraft Squared"]
+event = 8
+when = 2027-07-23
+ends = "One to two weeks after release"
+why = "The first film's 'Chicken Jockey' scene was a huge meme."
+wrong = "The new trailers have no scene like it."
+source = "https://en.wikipedia.org/wiki/A_Minecraft_Movie_Squared"

@@ -97,6 +97,7 @@ th.n,td.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
   <div>
     <section class="panel"><h2>Your fomo wallet</h2><div id="fomo"></div></section>
     <section class="panel"><h2>Traders</h2><div id="leaders"></div></section>
+    <section class="panel"><h2>News radar</h2><div id="radar"></div></section>
     <section class="panel"><h2>What is happening</h2><div id="log"></div></section>
   </div>
 </main>
@@ -167,6 +168,10 @@ function render(s){
   else put("fomo",el("strong",usd(f.total)),table([["Holding"],["Value",1],["1 hour",1]],[["Cash (USDC)",usd(f.cash),""],["SOL",usd(f.sol),""],...f.coins.map(c=>[c.symbol,usd(c.value),{v:Math.abs(c.h1).toFixed(0)+"%",a:c.h1}])],""));
   const ul=el("ul",null,"list");s.leaders.forEach(l=>{const li=el("li",`${l.name}: ${l.state}`);li.append(el("small",l.why||l.address));ul.append(li)});
   put("leaders",s.leaders.length?ul:el("p","Nobody yet. Say \u201cfollow\u201d and paste a wallet address. I check their record first.","none"));
+  const r=s.radar;if(!r.ts)put("radar",el("p","First scan coming up. Say \u201cscan the news\u201d to run it now.","none"));
+  else{const l=el("ul",null,"list");r.coins.forEach(c=>{const li=el("li",`${c.symbol}  ${c.average.toFixed(1)}/10`);li.append(el("small",c.story),el("small","Against it: "+c.against),el("small",c.mint));l.append(li)});
+    r.picks.forEach(p=>l.append(el("li",`Picked ${p.symbol} ${when(p.ts)}: ${p.state}${p.last?", "+sol(100*(p.last/p.price-1),0)+"%":", price not found"}`)));
+    put("radar",el("p",(r.good?"Best right now, never a sure thing.":"Nothing good right now. Closest, not picks:")+` ${r.stories} stories, ${r.watch.length} without a coin yet. Scanned ${when(r.ts)}.`,"none"),l)}
   const log=$("log"),end=log.scrollTop+log.clientHeight>log.scrollHeight-40;
   s.events.forEach(e=>{const d=el("div",null,e.say?"say":e.level==="INFO"?"":"bad");d.append(el("time",clock(e.ts)),document.createTextNode(e.text));log.append(d)});
   while(log.children.length>200)log.firstChild.remove();if(end)log.scrollTop=log.scrollHeight;
@@ -185,7 +190,7 @@ $("ask").onsubmit=e=>{e.preventDefault();const t=$("text").value;$("text").value
 $("pause").onclick=()=>ask(state?.halted?"resume":"pause");$("sell").onclick=()=>ask("sell everything");
 $("voice").onclick=()=>{voice=!voice;$("voice").textContent=voice?"Voice on":"Voice off";$("voice").setAttribute("aria-pressed",voice);if(!voice){speechSynthesis?.cancel();document.body.classList.remove("speaking")}};
 $("flip").onclick=()=>{const t=$("table").hidden;$("table").hidden=!t;$("chart").hidden=t;$("flip").textContent=t?"Show as chart":"Show as table";$("flip").setAttribute("aria-pressed",t);if(!t){drawn="";tick()}};
-["Are we profitable?","What are you holding?","How big are your trades?","Why did you skip coins?","What have you learned?","Who do you follow?"].forEach(q=>{const b=el("button",q);b.type="button";b.onclick=()=>ask(q);$("chips").append(b)});
+["Are we profitable?","What are you holding?","How big are your trades?","Why did you skip coins?","What have you learned?","Who do you follow?","Scan the news"].forEach(q=>{const b=el("button",q);b.type="button";b.onclick=()=>ask(q);$("chips").append(b)});
 $("wake").onclick=()=>{awake=true;$("gate").remove();speechSynthesis?.getVoices();say(`Online, ${state?.call_me||"boss"}. ${state?.mode==="live"?"Real money mode.":"Trading with practice money."}`);$("text").focus()};
 addEventListener("resize",()=>{drawn=""});tick();setInterval(tick,2000);
 </script>

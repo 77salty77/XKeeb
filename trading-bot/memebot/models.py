@@ -70,6 +70,10 @@ class Snapshot:
     change_m5: float = 0
     change_h1: float = 0
     age_min: float = 0
+    name: str = ""
+    created: float = 0
+    volume_h24: float = 0
+    change_h24: float | None = None
 
     @property
     def buy_ratio(self) -> float:
