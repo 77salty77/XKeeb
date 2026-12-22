@@ -4,6 +4,13 @@
 mode = "paper"            # "paper" or "live"
 database = "memebot.db"
 
+# ---- Jarvis, the control screen at http://127.0.0.1:8777 ----
+[jarvis]
+enabled = true
+call_me = "boss"
+# Your own fomo wallet's PUBLIC Solana address, to watch it. Never a private key.
+fomo_wallet = ""
+
 [risk]
 paper_bankroll_sol = 10.0
 trade_sol = 0.10          # normal size of one trade
@@ -22,7 +29,8 @@ max_top10_holders_pct = 35
 max_roundtrip_loss_pct = 8     # buy then sell immediately: how much may vanish
 
 [learning]
-live_min_trades = 20      # paper trades a strategy needs before real money
+live_min_trades = 100     # paper trades needed before real money, and it must be ahead
+                          # even without its 3 luckiest ones
 mute_after_trades = 12    # after this many, losing sources lose real-money access
 
 # ---- follow real traders ----

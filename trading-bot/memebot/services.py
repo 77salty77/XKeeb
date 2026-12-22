@@ -11,6 +11,7 @@ USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
 USDT = "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB"
 STABLES = {USDC, USDT}
 MONEY = STABLES | {WSOL}
+TOKEN_PROGRAMS = ("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA", "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb")
 
 
 class NoRoute(Exception):
@@ -44,6 +45,19 @@ class Rpc:
             owner, {"mint": mint}, {"encoding": "jsonParsed", "commitment": "confirmed"}])
         return sum(int(a["account"]["data"]["parsed"]["info"]["tokenAmount"]["amount"])
                    for a in res["value"])
+
+    async def holdings(self, owner: str) -> dict[str, float]:
+        """Every token an address holds, in whole tokens. Public data, needs no key."""
+        out: dict[str, float] = {}
+        for program in TOKEN_PROGRAMS:
+            res = await self.call("getTokenAccountsByOwner", [
+                owner, {"programId": program}, {"encoding": "jsonParsed", "commitment": "confirmed"}])
+            for a in res["value"]:
+                info = a["account"]["data"]["parsed"]["info"]
+                amount = num(info["tokenAmount"].get("uiAmountString"))
+                if amount:
+                    out[info["mint"]] = out.get(info["mint"], 0) + amount
+        return out
 
     async def mint_info(self, mint: str) -> dict | None:
         """Parsed mint data, or None when the address is not a token mint."""
@@ -149,7 +163,7 @@ class DexScreener:
             mint=base.get("address", ""), symbol=str(base.get("symbol", "?"))[:20],
             dex=p.get("dexId", ""), pair=p.get("pairAddress", ""),
             liquidity_usd=None if liq is None else num(liq),
-            market_cap_usd=num(p.get("marketCap") or p.get("fdv")),
+            price_usd=num(p.get("priceUsd")), market_cap_usd=num(p.get("marketCap") or p.get("fdv")),
             volume_m5=num((p.get("volume") or {}).get("m5")),
             buys_m5=int(num(m5.get("buys"))), sells_m5=int(num(m5.get("sells"))),
             change_m5=num(change.get("m5")), change_h1=num(change.get("h1")),

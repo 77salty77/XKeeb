@@ -63,6 +63,7 @@ class Snapshot:
     pair: str = ""
     liquidity_usd: float | None = None
     market_cap_usd: float = 0
+    price_usd: float = 0
     volume_m5: float = 0
     buys_m5: int = 0
     sells_m5: int = 0

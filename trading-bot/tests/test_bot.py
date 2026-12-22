@@ -21,6 +21,7 @@ from memebot.discover import find, human_pace, organic, promising, traders_of
 from memebot.engine import Engine
 from memebot.feeds import (CopyFeed, NewsFeed, SnipeFeed, SocialFeed, addresses, parse_feed,
                            scalp_ok, tone)
+from memebot.jarvis import Jarvis, spoken
 from memebot.models import ExitSignal, Position, Quote, Signal, Snapshot
 from memebot.net import Http, HttpError, Limiter
 from memebot.safety import Unsafe, check_mint, check_report, top10_pct
@@ -134,6 +135,7 @@ def world():
 
 def engine(world, live=False, **learning):
     cfg = Config(mode="live" if live else "paper")
+    cfg.jarvis.enabled = False
     for k, v in learning.items():
         setattr(cfg.learning, k, v)
     secrets = Secrets(private_key=str(KEY), live_confirm=LIVE_PHRASE) if live else Secrets()
@@ -266,7 +268,8 @@ def test_position_size_is_always_capped(world):
 def test_learner_mutes_losers_and_gates_real_money(world):
     e = engine(world)
     assert e.learner.verdict("scalp", "m")[:2] == (1.0, False)
-    for _ in range(20):
+    for i in range(100):
+        assert not e.learner.verdict("scalp", "m")[1]
         closed_trade(e.store, 0.02)
     mult, live, _ = e.learner.verdict("scalp", "m")
     assert live and 1 < mult <= 1.5
@@ -277,10 +280,13 @@ def test_learner_mutes_losers_and_gates_real_money(world):
 
 def test_one_moonshot_does_not_rescue_a_losing_strategy(world):
     e = engine(world)
-    closed_trade(e.store, 10)
-    for _ in range(19):
-        closed_trade(e.store, -0.02)
-    assert not e.learner.verdict("scalp", "m")[1]
+    e.cfg.learning.live_min_trades = 60
+    for _ in range(3):
+        closed_trade(e.store, 10)
+    for i in range(100):  # recent results look fine, but only luck pays for the whole record
+        closed_trade(e.store, -0.05 if i < 60 else 0.01)
+    mult, live, why = e.learner.verdict("scalp", "m")
+    assert not live and "luckiest" in why
 
 
 # ---------- live ----------
@@ -638,3 +644,120 @@ async def test_spam_does_not_hide_real_trades(world):
     # A wallet that pays in plain SOL is not misjudged: everything is read instead.
     world.txs = {k: tx(WALLET, 0, 1000, -LAMPORTS) for k in world.txs}
     assert len(await chain.history(e.rpc, WALLET, 50, 200)) == 50
+
+
+# ---------- Jarvis ----------
+async def client(e):
+    from aiohttp.test_utils import TestClient, TestServer
+    j = Jarvis(e)
+    c = TestClient(TestServer(j.app()))
+    await c.start_server()
+    return j, c, {"Host": f"127.0.0.1:{j.cfg.port}", "X-Jarvis": j.token}
+
+
+async def test_jarvis_only_answers_its_own_page(world):
+    j, c, good = await client(engine(world))
+    try:
+        assert (await c.get("/", headers={"Host": "evil.example"})).status == 403
+        assert (await c.get("/api/state", headers={"Host": good["Host"]})).status == 403
+        assert (await c.post("/api/command", json={"text": "pause"}, headers={"Host": good["Host"], "X-Jarvis": "x"})).status == 403
+        assert not j.store.get("halt")
+        page = await c.get("/", headers={"Host": good["Host"]})
+        assert j.token in await page.text() and "__" not in page.headers["Content-Security-Policy"]
+        s = await (await c.get("/api/state", headers=good)).json()
+        assert s["mode"] == "paper" and "key" not in str(s).lower()
+        r = await (await c.post("/api/command", json={"text": "pause"}, headers=good)).json()
+        assert "Paused" in r["reply"] and j.store.get("halt")
+        assert (await c.post("/api/command", data="junk", headers=good)).status == 400
+    finally:
+        await c.close()
+
+
+async def test_jarvis_commands(world):
+    e = engine(world)
+    j = Jarvis(e)
+    assert "nothing to sell" in await j.answer("sell everything")
+    await e.consider(Signal("scalp", MINT, "m"))
+    assert "TEST" in await j.answer("what are you holding?")
+    assert "Say yes" in await j.answer("sell everything") and not e.store.get("flatten")
+    await j.answer("hello")  # anything but yes cancels it
+    await j.answer("yes")
+    assert not e.store.get("flatten")
+    await j.answer("sell all")
+    assert "Selling everything" in await j.answer("yes") and e.store.get("flatten")
+    await j.answer("resume")
+    assert not e.store.get("flatten") and not e.store.get("halt")
+    await j.answer("why did you stop buying?")
+    assert not e.store.get("halt")  # a question is not an order
+    assert "cannot switch on real money" in await j.answer("go live now") and e.cfg.mode == "paper"
+    assert "passes my safety checks" in await j.answer(f"check {MINT}")
+    await j.answer(f"follow {WALLET} as bob")
+    assert j.followed()[0]["name"] == "bob" and j.followed()[0]["state"] == "checking"
+    assert "Stopped following 1" in await j.answer("stop following bob") and not e.store.get("halt")
+    for odd in ("", "🤷", "a" * 300, "<script>"):
+        assert await j.answer(odd)
+
+
+async def test_jarvis_is_honest_about_luck(world):
+    e = engine(world)
+    j = Jarvis(e)
+    assert "nothing to judge" in j.report()
+    closed_trade(e.store, 5)
+    for _ in range(9):
+        closed_trade(e.store, -0.01)
+    assert "Luck is carrying it" in await j.answer("are we profitable?")
+    assert len(j.curve(True)) == 20 and j.curve(True)[-1][1] == pytest.approx(4.91)
+
+
+async def test_jarvis_watches_the_fomo_wallet_and_ignores_fake_values(world, monkeypatch, caplog):
+    e = engine(world)
+    j = Jarvis(e)
+    j.sol_usd, price = 100.0, {"now": 1.0}
+
+    async def holdings(owner):
+        return {USDC: 50.0, MINT: 100.0, "SPAM": 1e12}
+    monkeypatch.setattr(e.rpc, "holdings", holdings)
+
+    async def snapshots(mints):
+        return {MINT: Snapshot(MINT, "REAL", liquidity_usd=90000, price_usd=price["now"]),
+                "SPAM": Snapshot("SPAM", "SPAM", liquidity_usd=900, price_usd=1.0)}
+    monkeypatch.setattr(e.dex, "snapshots", snapshots)
+    assert "public Solana address" in await j.answer("how is my fomo wallet")
+    await j.answer(f"watch my wallet {WALLET}")
+    await j.refresh_fomo()
+    assert j.fomo["total"] == pytest.approx(500 + 50 + 100) and len(j.fomo["coins"]) == 1
+    price["now"] = 0.6
+    await j.refresh_fomo()
+    await j.refresh_fomo()
+    assert [r.getMessage() for r in caplog.records if "ALERT" in r.getMessage()] == [
+        "ALERT: REAL in your fomo wallet is down 40 percent."]
+
+
+async def test_missing_rugcheck_report_is_explained_plainly(world):
+    e = engine(world)
+
+    async def none(mint):
+        raise HttpError("api.rugcheck.xyz", 400, "{}")
+    e.safety.rug.report = none
+    assert await e.consider(Signal("snipe", MINT, "p")) == "skip: RugCheck has no report on it yet"
+
+
+def test_jarvis_speech():
+    assert spoken("LIVE BUY <b>DOGE</b>! for 0.0500 SOL") == "Bought bDOGEb for 0.050 real SOL."
+    assert spoken("PAPER SELL 50% of X for 0.1 SOL: take-profit") == "Sold half of X for 0.100 practice SOL, taking profit."
+    assert spoken("news: something") is None
+
+
+async def test_following_someone_new_needs_no_restart(world):
+    e = engine(world)
+    e.cfg.copy.require_vet = False
+    feed = CopyFeed(e.cfg, e.store, e.rpc, e.jup, lambda s: None)
+    task = asyncio.create_task(feed.run())
+    await asyncio.sleep(0)
+    e.store.set("leaders", {WALLET: "bob"})
+    for _ in range(80):
+        await asyncio.sleep(0.05)
+        if WALLET in feed.approved:
+            break
+    assert WALLET in feed.approved
+    task.cancel()

@@ -11,6 +11,7 @@ from .config import Learning
 from .store import Store
 
 PRIOR_TRADES = 10       # imaginary break-even trades mixed into every average
+LUCKY = 3               # best trades ignored when asking whether a strategy really works
 MIN_MULT, MAX_MULT = 0.25, 1.5
 
 
@@ -20,6 +21,19 @@ class Stats:
     mean: float      # plain average return per trade
     shrunk: float    # the cautious version decisions are based on
     wins: int
+
+
+@dataclass
+class Proof:
+    n: int
+    wins: int
+    total: int            # lamports, after fees
+    without_best: int     # the same without the LUCKY best trades
+
+
+def proof(pnls: list[int]) -> Proof:
+    """One moonshot can make a losing method look good, so look at the rest on its own."""
+    return Proof(len(pnls), sum(x > 0 for x in pnls), sum(pnls), sum(sorted(pnls)[:-LUCKY]))
 
 
 class Learner:
@@ -45,8 +59,11 @@ class Learner:
         if self.losing(so):
             return MIN_MULT, False, f"{source} is losing ({so.mean:+.1%} over {so.n})"
         mult = max(MIN_MULT, min(MAX_MULT, 1 + 2 * (st.shrunk + so.shrunk)))
-        if st.n < self.cfg.live_min_trades:
-            return mult, False, f"{strategy} has {st.n}/{self.cfg.live_min_trades} test trades"
-        if self.cfg.live_min_trades and st.mean <= 0:
-            return mult, False, f"{strategy} is not profitable yet"
+        need = self.cfg.live_min_trades
+        if need:
+            p = proof([x.pnl for x in self.store.closed("strategy", strategy, 100_000)])
+            if p.n < need:
+                return mult, False, f"{strategy} has {p.n}/{need} test trades"
+            if st.mean <= 0 or p.without_best <= 0:
+                return mult, False, f"{strategy} does not profit without its {LUCKY} luckiest trades"
         return mult, True, "earned it"

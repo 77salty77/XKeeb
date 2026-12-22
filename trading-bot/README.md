@@ -12,7 +12,7 @@ whether it makes anything. Only ever fund it with money you can lose completely.
 - **Windows:** double-click `start.bat`
 
 That installs what it needs, creates your `config.toml` and `.env`, tests every connection and
-starts paper trading. It needs no accounts or keys.
+starts paper trading. It needs no accounts or keys. **Jarvis** opens in your browser at http://127.0.0.1:8777.
 
 The bot must stay on to work. While it is off, nothing watches your stop-losses.
 
@@ -27,6 +27,22 @@ For the other commands, open a second terminal in this folder and first run
 | `research TOKEN` | Runs the safety checks on one token |
 | `stop` / `resume` | Pauses / allows new trades. `resume` also resets the total loss limit |
 | `sell-all` | Pauses and sells everything (the bot must be running) |
+
+## Jarvis
+
+The control screen shows profit, trades, traders and everything the bot is doing, and it talks.
+Type, press a button, or click **Speak** (Chrome and Edge). Try:
+
+- "Are we profitable?" It ignores the 3 luckiest trades, so one big win cannot fool you.
+- "Pause", "Resume", "Sell everything" (it asks you to confirm)
+- "Follow WALLET as bob" / "Unfollow bob". It checks their record before copying anything.
+- "Check TOKEN", "Vet WALLET", "Why did you skip coins?"
+- "Watch my wallet ADDRESS" with your **public** Solana address from the fomo app. It shows
+  what you hold there and warns you when a coin falls 25% or rises 50%. It cannot trade it.
+
+It understands commands like these; it is not a chatbot. It only answers on your own computer,
+and it cannot switch on real money, raise a limit or see a key. When you click Speak, your
+browser may send the audio to its maker (Google or Microsoft) to turn it into text.
 
 ## Using it with the fomo app
 
@@ -67,8 +83,8 @@ be completed, the bot does not buy. These catch common scams, not all of them.
 3. Put a new wallet's key in `.env`, and set `LIVE_CONFIRM=I ACCEPT LOSSES`.
 4. Set `mode = "live"` in `config.toml`.
 
-Even then, a strategy trades real money only after 20 finished trades with a positive average.
-Until then it stays on paper. Loss limits in `[risk]` stop new trades, but they cannot
+Even then, a strategy trades real money only after 100 finished trades, and only if it is still
+ahead without its 3 luckiest ones. Until then it stays on paper. Loss limits in `[risk]` stop new trades, but they cannot
 guarantee a maximum loss: a token can crash faster than any stop-loss can sell.
 
 Costs are high. In a live-price paper test, buying and at once selling 0.1 SOL of a large

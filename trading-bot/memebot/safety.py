@@ -81,7 +81,13 @@ class Safety:
             on_curve = new_launch and snap.liquidity_usd is None
             if not on_curve and (snap.liquidity_usd or 0) < self.cfg.min_liquidity_usd:
                 raise Unsafe(f"liquidity only ${snap.liquidity_usd or 0:,.0f}")
-            check_report(await self.rug.report(mint), self.cfg, snap)
+            try:
+                report = await self.rug.report(mint)
+            except HttpError as e:
+                if e.status == 400:  # its answer for coins it has not looked at yet
+                    raise Unsafe("RugCheck has no report on it yet") from None
+                raise
+            check_report(report, self.cfg, snap)
             return snap, await self.roundtrip(mint, lamports, max_loss)
         except HttpError as e:
             raise Unsafe(f"could not check: {e}") from None

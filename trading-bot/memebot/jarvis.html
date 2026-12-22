@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Jarvis</title>
+<style nonce="__NONCE__">
+:root{color-scheme:dark;--bg:#070b11;--surface:#0e151e;--line:#1d2a39;--ink:#eaf2fa;--dim:#8fa3b8;
+--accent:#6fd0ff;--series:#338ced;--good:#0aac23;--warn:#fbb315;--bad:#eb6263;
+--mono:ui-monospace,"SF Mono","Cascadia Mono",Consolas,monospace;--sans:"Segoe UI",system-ui,-apple-system,sans-serif}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;background:radial-gradient(1000px 640px at 14% 30%,#0f2234 0,transparent 70%),var(--bg);color:var(--ink);font:15px/1.5 var(--sans);min-height:100vh}
+header{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;padding:16px 24px;border-bottom:1px solid var(--line)}
+h1{font-size:18px;font-weight:600;margin:0;letter-spacing:.02em}h2{font-size:14px;font-weight:600;margin:0 0 10px;color:var(--ink)}
+.badge{border:1px solid var(--line);border-radius:999px;padding:3px 12px;font-size:13px;color:var(--dim)}
+.badge b{color:var(--ink);font-weight:600}.badge.real{border-color:var(--warn)}.badge.real b{color:var(--warn)}
+.grow{flex:1}#flip{font-size:13px;padding:4px 11px;white-space:nowrap}
+button{font:inherit;color:var(--ink);background:#142131;border:1px solid #27394d;border-radius:8px;padding:8px 14px;cursor:pointer}
+button:hover{background:#1b2d42}button:focus-visible,input:focus-visible,svg:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+button.danger{border-color:#7d3a3d}
+main{display:grid;grid-template-columns:330px minmax(0,1fr) 340px;gap:20px;padding:20px 24px;max-width:1560px;margin:auto}
+main>div{display:flex;flex-direction:column;gap:20px;min-width:0}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:16px}
+/* the core */
+#core{display:block;width:230px;height:230px;margin:4px auto 0}
+#core circle{fill:none;stroke:var(--accent);transform-origin:120px 120px}
+#core .r1{stroke-width:2;stroke-dasharray:90 14 6 14;opacity:.75;animation:spin 24s linear infinite}
+#core .r2{stroke-width:9;stroke-dasharray:3 9;opacity:.35;animation:spin 60s linear infinite reverse}
+#core .r3{stroke-width:3;stroke-dasharray:150 60;opacity:.9;animation:spin 11s linear infinite}
+#core .r4{stroke-width:1;opacity:.35}
+#core .heart{fill:url(#glow);stroke:none;animation:breathe 4.5s ease-in-out infinite}
+body.speaking #core .heart{animation-duration:.55s}body.speaking #core .r3{animation-duration:3s}
+body.listening #core circle{stroke:var(--warn)}body.offline #core circle{stroke:var(--bad);animation:none}
+body.paused #core .r1,body.paused #core .r3{animation-play-state:paused}
+@keyframes spin{to{transform:rotate(360deg)}}@keyframes breathe{50%{transform:scale(1.13)}}
+@media (prefers-reduced-motion:reduce){#core circle{animation:none!important}}
+#mood{text-align:center;color:var(--dim);margin:2px 0 14px}
+#talk{display:flex;flex-direction:column;gap:8px;height:215px;overflow-y:auto;margin-bottom:12px;overflow-wrap:anywhere}
+#talk p{margin:0;padding:8px 12px;border-radius:10px;background:#13202e;max-width:94%}
+#talk p.me{align-self:flex-end;background:#1c3a57}
+form{display:flex;gap:8px}input{flex:1;min-width:0;font:inherit;color:var(--ink);background:#0a1119;border:1px solid #27394d;border-radius:8px;padding:9px 12px}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}.chips button{font-size:13px;padding:5px 11px;color:var(--dim)}.chips button:hover{color:var(--ink)}
+/* numbers */
+.tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.tile{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+.tile span{display:block;color:var(--dim);font-size:13px}.tile strong{display:block;font-size:25px;font-weight:600;line-height:1.3;white-space:nowrap}
+.tile small{color:var(--dim);font-size:13px}
+.row{display:flex;justify-content:space-between;align-items:baseline;gap:12px}
+.up::before{content:"▲ ";font-size:.65em;color:var(--good);vertical-align:.2em}.down::before{content:"▼ ";font-size:.65em;color:var(--bad);vertical-align:.2em}
+#chart{position:relative}#chart svg{display:block;width:100%;height:230px}
+#chart text{fill:var(--dim);font:12px var(--sans)}#chart .grid{stroke:var(--line)}#chart .zero{stroke:#41556b}
+#chart .pl{fill:none;stroke:var(--series);stroke-width:2;stroke-linejoin:round}#chart .hair{stroke:var(--dim)}#chart .dot{fill:var(--series);stroke:var(--surface);stroke-width:2}
+#tip{position:absolute;pointer-events:none;background:#1a2735;border:1px solid #33475d;border-radius:8px;padding:6px 10px;font-size:13px;color:var(--dim);white-space:nowrap}
+#tip b{display:block;color:var(--ink);font-size:15px}
+.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:14px}
+th{text-align:left;color:var(--dim);font-weight:400;font-size:13px;padding:4px 10px 6px 0}td{border-top:1px solid var(--line);padding:7px 10px 7px 0}
+th.n,td.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}td.w{overflow-wrap:anywhere;min-width:90px}
+.none{color:var(--dim);margin:0}
+.list{list-style:none;margin:0;padding:0;font-size:14px}.list li{padding:7px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}.list li:first-child{border:0}
+.list small{display:block;color:var(--dim)}
+#log{height:330px;overflow-y:auto;font:12.5px/1.55 var(--mono)}#log div{padding:3px 0;overflow-wrap:anywhere;color:var(--dim)}
+#log div.say{color:var(--ink)}#log time{color:#61768c;margin-right:8px}#log .bad{color:#f0a3a3}
+#gate{position:fixed;inset:0;background:rgba(5,9,14,.86);display:grid;place-content:center;justify-items:center;gap:14px;text-align:center;padding:24px;z-index:5}
+#gate button{font-size:18px;padding:13px 32px;border-color:var(--accent)}#gate p{margin:0;color:var(--dim);max-width:42ch}
+@media (max-width:1240px){main{grid-template-columns:310px minmax(0,1fr)}main>div:last-child{grid-column:1/-1;display:grid;grid-template-columns:1fr 1fr}main>div:last-child>:last-child{grid-column:1/-1}}
+@media (max-width:820px){main{grid-template-columns:minmax(0,1fr);padding:16px}header{padding:14px 16px}main>div:last-child{display:flex}.tiles{grid-template-columns:1fr 1fr}.tile strong{font-size:21px}}
+</style>
+</head>
+<body>
+<header>
+  <h1>Jarvis</h1><span class="badge" id="mode"></span><span class="badge" id="link">connecting</span>
+  <span class="grow"></span>
+  <button id="voice" type="button" aria-pressed="true">Voice on</button>
+  <button id="pause" type="button">Pause trading</button>
+  <button id="sell" type="button" class="danger">Sell everything</button>
+</header>
+<main>
+  <div>
+    <section class="panel" aria-label="Talk to Jarvis">
+      <svg id="core" viewBox="0 0 240 240" aria-hidden="true">
+        <defs><radialGradient id="glow"><stop offset="0" stop-color="#eafaff"/><stop offset=".32" stop-color="#6fd0ff"/><stop offset="1" stop-color="#6fd0ff" stop-opacity="0"/></radialGradient></defs>
+        <circle class="r2" cx="120" cy="120" r="106"/><circle class="r1" cx="120" cy="120" r="92"/><circle class="r4" cx="120" cy="120" r="78"/><circle class="r3" cx="120" cy="120" r="64"/><circle class="heart" cx="120" cy="120" r="46"/>
+      </svg>
+      <div id="mood" role="status">Starting</div>
+      <div id="talk" aria-live="polite"></div>
+      <form id="ask"><input id="text" maxlength="300" autocomplete="off" aria-label="Message" placeholder="Ask Jarvis"><button id="mic" type="button" aria-label="Speak">Speak</button><button>Send</button></form>
+      <div class="chips" id="chips"></div>
+    </section>
+  </div>
+  <div>
+    <section class="tiles" id="tiles" aria-label="Results"></section>
+    <section class="panel"><div class="row"><h2 id="charttitle">Profit over time</h2><button id="flip" type="button" aria-pressed="false">Show as table</button></div>
+      <div id="chart"></div><div id="table" class="scroll" hidden></div></section>
+    <section class="panel"><h2>Open positions</h2><div class="scroll" id="open"></div></section>
+    <section class="panel"><h2>Finished trades</h2><div class="scroll" id="done"></div></section>
+  </div>
+  <div>
+    <section class="panel"><h2>Your fomo wallet</h2><div id="fomo"></div></section>
+    <section class="panel"><h2>Traders</h2><div id="leaders"></div></section>
+    <section class="panel"><h2>What is happening</h2><div id="log"></div></section>
+  </div>
+</main>
+<div id="gate"><button id="wake" type="button">Wake Jarvis</button><p>Browsers only allow sound after a click.</p></div>
+<script nonce="__NONCE__">
+"use strict";
+const TOKEN="__TOKEN__",$=id=>document.getElementById(id),SVG="http://www.w3.org/2000/svg";
+let last=0,awake=false,voice=true,state=null,misses=0,waiting=false,drawn="";
+// Coin names come from strangers, so text is only ever set as text, never as HTML.
+function el(tag,text,cls){const e=document.createElement(tag);if(text!=null)e.textContent=text;if(cls)e.className=cls;return e}
+function sv(tag,at,text){const e=document.createElementNS(SVG,tag);for(const k in at)e.setAttribute(k,at[k]);if(text!=null)e.textContent=text;return e}
+const sol=(v,d=3)=>(v>=0?"+":"\u2212")+Math.abs(v).toFixed(d),usd=v=>"$"+Math.round(v).toLocaleString();
+const clock=t=>new Date(t*1000).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"});
+const when=t=>{const d=new Date(t*1000);return d.toDateString()===new Date().toDateString()?clock(t):d.toLocaleDateString([],{month:"short",day:"numeric"})+" "+clock(t)};
+const span=s=>s<3600?Math.max(0,Math.round(s/60))+" min":s<86400?(s/3600).toFixed(1)+" h":Math.round(s/86400)+" days";
+const api=(path,body)=>fetch(path,{method:body?"POST":"GET",headers:{"X-Jarvis":TOKEN,"Content-Type":"application/json"},body:body&&JSON.stringify(body)}).then(r=>{if(!r.ok)throw Error(r.status);return r.json()});
+
+function speak(text){
+  if(!awake||!voice||!window.speechSynthesis)return;
+  const u=new SpeechSynthesisUtterance(text.replace(/[1-9A-HJ-NP-Za-km-z]{32,44}/g,"that address"));
+  const vs=speechSynthesis.getVoices();
+  u.voice=vs.find(v=>/en-GB/i.test(v.lang)&&/male|daniel|george|ryan|arthur/i.test(v.name)&&!/female/i.test(v.name))||vs.find(v=>/en-GB/i.test(v.lang))||null;
+  u.rate=1.04;u.pitch=.9;u.onstart=()=>document.body.classList.add("speaking");
+  u.onend=u.onerror=()=>{if(!speechSynthesis.pending)document.body.classList.remove("speaking")};
+  speechSynthesis.speak(u)}
+function say(text,me){const box=$("talk");box.append(el("p",text,me?"me":""));while(box.children.length>60)box.firstChild.remove();box.scrollTop=box.scrollHeight;if(!me)speak(text)}
+async function ask(text){text=text.trim();if(!text)return;say(text,true);
+  try{const r=await api("/api/command",{text});say(r.reply);if(r.confirm){const b=el("button","Yes, sell everything","danger");b.type="button";b.onclick=()=>{b.remove();ask("yes")};$("talk").append(b);$("talk").scrollTop=1e6;setTimeout(()=>b.remove(),30000)}}
+  catch{say("I cannot reach the bot. If it stopped, nothing is watching your open trades.")}tick()}
+
+function tile(label,value,note,arrow){const t=el("div",null,"tile");t.append(el("span",label));t.append(el("strong",value,arrow==null||!arrow?"":arrow>0?"up":"down"));t.append(el("small",note));return t}
+function table(heads,rows,empty){if(!rows.length)return el("p",empty,"none");const t=el("table"),h=el("tr");heads.forEach(([x,n])=>h.append(el("th",x,n?"n":"")));t.append(h);
+  rows.forEach(r=>{const tr=el("tr");r.forEach((c,i)=>{const td=el("td",null,heads[i][1]?"n":i?"":"w");td.append(el("span",c.v??c,c.a?(c.a>0?"up":"down"):""));tr.append(td)});t.append(tr)});return t}
+const put=(id,...n)=>$(id).replaceChildren(...n);
+
+function chart(points){
+  const box=$("chart");if(points.length<2){box.replaceChildren(el("p","The line appears after the first finished trade.","none"));return}
+  const W=Math.max(300,box.clientWidth),H=230,L=58,R=14,T=12,B=26,xs=points.map(p=>p[0]),ys=points.map(p=>p[1]).concat(0);
+  let lo=Math.min(...ys),hi=Math.max(...ys);const raw=(hi-lo||.01)/4,mag=10**Math.floor(Math.log10(raw)),step=[1,2,5,10].map(m=>m*mag).find(s=>s>=raw);
+  lo=Math.floor(lo/step)*step;hi=Math.ceil(hi/step)*step;const x0=xs[0],x1=Math.max(xs.at(-1),x0+1);
+  const X=t=>L+(t-x0)/(x1-x0)*(W-L-R),Y=v=>T+(hi-v)/(hi-lo)*(H-T-B),svg=sv("svg",{viewBox:`0 0 ${W} ${H}`,tabindex:0,role:"img","aria-label":`Total profit, now ${sol(points.at(-1)[1])} SOL. Use the arrow keys to read points.`});
+  const places=Math.max(0,-Math.floor(Math.log10(step)+1e-9));
+  for(let v=lo;v<=hi+step/2;v+=step){const z=Math.abs(v)<step/1e3;svg.append(sv("line",{x1:L,x2:W-R,y1:Y(v),y2:Y(v),class:z?"zero":"grid"}),sv("text",{x:L-8,y:Y(v)+4,"text-anchor":"end"},z?"0":sol(v,places)))}
+  svg.append(sv("text",{x:L,y:H-6},when(x0)),sv("text",{x:W-R,y:H-6,"text-anchor":"end"},when(x1)));
+  svg.append(sv("path",{class:"pl",d:points.map((p,i)=>i?`H${X(p[0]).toFixed(1)}V${Y(p[1]).toFixed(1)}`:`M${X(p[0]).toFixed(1)} ${Y(p[1]).toFixed(1)}`).join("")}));
+  const hair=sv("line",{class:"hair",y1:T,y2:H-B}),dot=sv("circle",{class:"dot",r:5}),tip=el("div");tip.id="tip";[hair,dot].forEach(e=>e.style.display="none");tip.hidden=true;svg.append(hair,dot);
+  let at=points.length-1;const show=i=>{at=Math.max(0,Math.min(points.length-1,i));const p=points[at],x=X(p[0]);hair.setAttribute("x1",x);hair.setAttribute("x2",x);dot.setAttribute("cx",x);dot.setAttribute("cy",Y(p[1]));hair.style.display=dot.style.display="";
+    tip.replaceChildren(el("b",sol(p[1])+" SOL"),document.createTextNode(when(p[0])));tip.hidden=false;const w=tip.offsetWidth;tip.style.left=Math.min(W-w,Math.max(0,x>W/2?x-w-12:x+12))+"px";tip.style.top=T+"px"};
+  const hide=()=>{hair.style.display=dot.style.display="none";tip.hidden=true};
+  svg.onpointermove=e=>{const t=x0+(e.clientX-svg.getBoundingClientRect().left-L)/(W-L-R)*(x1-x0);let b=0;xs.forEach((v,i)=>{if(Math.abs(v-t)<Math.abs(xs[b]-t))b=i});show(b)};
+  svg.onpointerleave=hide;svg.onblur=hide;svg.onfocus=()=>show(at);svg.onkeydown=e=>{const d={ArrowLeft:-1,ArrowRight:1}[e.key];if(d){show(at+d);e.preventDefault()}};
+  box.replaceChildren(svg,tip)}
+
+function render(s){
+  const live=s.mode==="live",useLive=live&&s.live.trades+s.positions.filter(p=>!p.paper).length>0,b=useLive?s.live:s.paper,kind=useLive?"real":"practice";
+  $("mode").replaceChildren(el("b",live?"Real money mode":"Practice money"));$("mode").classList.toggle("real",live);
+  $("link").textContent=s.selling?"selling everything":s.halted?"paused":"running "+span(s.now-s.started);
+  $("pause").textContent=s.halted?"Resume trading":"Pause trading";document.body.classList.toggle("paused",s.halted);
+  const $$=v=>s.sol_usd?"about "+usd(Math.abs(v)*s.sol_usd)+" "+kind:kind+" SOL";
+  put("tiles",tile("Total profit, SOL",sol(b.all),$$(b.all),b.all),tile("Today, SOL",sol(b.today),$$(b.today),b.today),
+    tile("Without "+s.lucky+" best, SOL",b.trades>s.lucky?sol(b.without_best):"n/a",b.trades>s.lucky?(b.without_best>0?"holds up so far":"luck is carrying it"):"needs more trades",b.trades>s.lucky?b.without_best:null),
+    tile("Finished trades",b.trades+" / "+s.need,b.trades?b.wins+" won, "+Math.round(100*b.wins/b.trades)+"%":"none yet"));
+  $("charttitle").textContent=`Profit over time, ${kind} SOL after fees`;
+  const key=JSON.stringify([s.curve,$("chart").clientWidth]);if(key!==drawn&&!$("chart").matches(":hover")&&!$("table").contains(document.activeElement)){drawn=key;chart(s.curve);put("table",table([["Time"],["Total SOL",1]],s.curve.slice(-60).reverse().map(p=>[when(p[0]),{v:sol(p[1],4)}]),"Nothing yet."))}
+  put("open",table([["Coin"],["Strategy"],["Money"],["Put in",1],["Profit",1],["Open for",1]],s.positions.map(p=>[p.name,p.strategy,p.paper?"practice":"real",p.cost.toFixed(3),{v:sol(p.pnl),a:p.pnl},span(s.now-p.opened)]),"None right now."));
+  put("done",table([["Coin"],["Strategy"],["Why it sold"],["Profit",1],["When",1]],s.trades.slice(0,12).map(p=>[p.name,p.strategy,p.reason.replace("-"," "),{v:sol(p.pnl),a:p.pnl},when(p.closed)]),"None yet."));
+  const f=s.fomo;if(!f.address)put("fomo",el("p","Say \u201cwatch my wallet\u201d and paste your public Solana address from the fomo app. I can look, never trade it.","none"));
+  else put("fomo",el("strong",usd(f.total)),table([["Holding"],["Value",1],["1 hour",1]],[["Cash (USDC)",usd(f.cash),""],["SOL",usd(f.sol),""],...f.coins.map(c=>[c.symbol,usd(c.value),{v:Math.abs(c.h1).toFixed(0)+"%",a:c.h1}])],""));
+  const ul=el("ul",null,"list");s.leaders.forEach(l=>{const li=el("li",`${l.name}: ${l.state}`);li.append(el("small",l.why||l.address));ul.append(li)});
+  put("leaders",s.leaders.length?ul:el("p","Nobody yet. Say \u201cfollow\u201d and paste a wallet address. I check their record first.","none"));
+  const log=$("log"),end=log.scrollTop+log.clientHeight>log.scrollHeight-40;
+  s.events.forEach(e=>{const d=el("div",null,e.say?"say":e.level==="INFO"?"":"bad");d.append(el("time",clock(e.ts)),document.createTextNode(e.text));log.append(d)});
+  while(log.children.length>200)log.firstChild.remove();if(end)log.scrollTop=log.scrollHeight;
+  if(last)s.events.filter(e=>e.say).slice(-3).forEach(e=>say(e.say));last=s.last||last||1}
+async function tick(){if(waiting)return;waiting=true;
+  try{const s=await api("/api/state?after="+last);if(s.last<last){last=0}state=s;misses=0;document.body.classList.remove("offline");render(s)}
+  catch(e){if(String(e.message)==="403")location.reload();if(++misses===3){document.body.classList.add("offline");$("link").textContent="offline";say("I lost the bot. While it is off, nothing is watching your open trades.")}}
+  finally{waiting=false;mood()}}
+let ears=null;
+function mood(){$("mood").textContent=document.body.classList.contains("offline")?"Offline":ears?"Listening":state?.halted?"Paused, still watching open trades":state?"Watching the market":"Starting"}
+const Ear=window.SpeechRecognition||window.webkitSpeechRecognition;if(!Ear)$("mic").hidden=true;
+$("mic").onclick=()=>{if(ears){ears.stop();return}speechSynthesis?.cancel();ears=new Ear();ears.lang="en-US";document.body.classList.add("listening");mood();
+  ears.onresult=e=>ask(e.results[0][0].transcript);ears.onerror=e=>{if(e.error==="not-allowed")say("The browser blocked the microphone. You can type instead.")};
+  ears.onend=()=>{ears=null;document.body.classList.remove("listening");mood()};ears.start()};
+$("ask").onsubmit=e=>{e.preventDefault();const t=$("text").value;$("text").value="";ask(t)};
+$("pause").onclick=()=>ask(state?.halted?"resume":"pause");$("sell").onclick=()=>ask("sell everything");
+$("voice").onclick=()=>{voice=!voice;$("voice").textContent=voice?"Voice on":"Voice off";$("voice").setAttribute("aria-pressed",voice);if(!voice){speechSynthesis?.cancel();document.body.classList.remove("speaking")}};
+$("flip").onclick=()=>{const t=$("table").hidden;$("table").hidden=!t;$("chart").hidden=t;$("flip").textContent=t?"Show as chart":"Show as table";$("flip").setAttribute("aria-pressed",t);if(!t){drawn="";tick()}};
+["Are we profitable?","What are you holding?","Why did you skip coins?","What have you learned?","Who do you follow?"].forEach(q=>{const b=el("button",q);b.type="button";b.onclick=()=>ask(q);$("chips").append(b)});
+$("wake").onclick=()=>{awake=true;$("gate").remove();speechSynthesis?.getVoices();say(`Online, ${state?.call_me||"boss"}. ${state?.mode==="live"?"Real money mode.":"Trading with practice money."}`);$("text").focus()};
+addEventListener("resize",()=>{drawn=""});tick();setInterval(tick,2000);
+</script>
+</body>
+</html>

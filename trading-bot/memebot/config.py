@@ -57,7 +57,7 @@ class SafetyCfg:
 
 @dataclass
 class Learning:
-    live_min_trades: int = 20
+    live_min_trades: int = 100
     mute_after_trades: int = 12
     window: int = 40
 
@@ -133,6 +133,15 @@ class News:
 
 
 @dataclass
+class Jarvis:
+    enabled: bool = True
+    port: int = 8777
+    open_browser: bool = True
+    call_me: str = "boss"
+    fomo_wallet: str = ""   # public address only, watched but never traded
+
+
+@dataclass
 class Config:
     mode: str = "paper"
     database: str = "memebot.db"
@@ -145,6 +154,7 @@ class Config:
     scalp: Scalp = field(default_factory=Scalp)
     social: Social = field(default_factory=Social)
     news: News = field(default_factory=News)
+    jarvis: Jarvis = field(default_factory=Jarvis)
 
     @property
     def live(self) -> bool:

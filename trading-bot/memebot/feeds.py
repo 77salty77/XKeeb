@@ -55,15 +55,37 @@ class CopyFeed:
         # Buys are copied only from approved leaders; sells are always acted on.
         self.approved = set() if self.cfg.require_vet else {x.address for x in self.cfg.leaders}
 
+    def leaders(self) -> dict[str, Leader]:
+        """From config.toml plus anyone added with 'follow' while running."""
+        out = {x.address: x for x in self.cfg.leaders}
+        for address, name in self.store.get("leaders", {}).items():
+            out.setdefault(address, Leader(name, address))
+        return out
+
     async def run(self) -> None:
-        if not self.cfg.leaders:
-            log.warning("copy: no leaders in config.toml, nothing to follow")
-            return
-        async with asyncio.TaskGroup() as tg:
-            for leader in self.cfg.leaders:
-                tg.create_task(self.follow(leader))
-                if self.cfg.require_vet:
-                    tg.create_task(self.vet_loop(leader))
+        if not self.leaders():
+            log.warning("copy: nobody to follow yet")
+        running: dict[str, list[asyncio.Task]] = {}
+        try:
+            while True:
+                want = self.leaders()
+                for address, leader in want.items():
+                    if address not in running:
+                        running[address] = [asyncio.create_task(self.follow(leader))]
+                        if self.cfg.require_vet:
+                            running[address].append(asyncio.create_task(self.vet_loop(leader)))
+                        else:
+                            self.approved.add(address)
+                for address in running.keys() - want.keys():
+                    for t in running.pop(address):
+                        t.cancel()
+                    self.approved.discard(address)
+                for t in [t for ts in running.values() for t in ts if t.done()]:
+                    t.result()  # a crash surfaces here, and the feed is restarted
+                await asyncio.sleep(3)
+        finally:
+            for t in [t for ts in running.values() for t in ts]:
+                t.cancel()
 
     async def vet_loop(self, leader: Leader) -> None:
         """Runs beside `follow`, so a leader's sells are never missed while this works."""

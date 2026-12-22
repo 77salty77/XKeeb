@@ -271,5 +271,8 @@ class Engine:
         async with asyncio.TaskGroup() as tg:
             tg.create_task(self.exit_loop())
             tg.create_task(self.buy_loop())
+            if self.cfg.jarvis.enabled:
+                from .jarvis import Jarvis
+                tg.create_task(self.keep_running("jarvis", Jarvis(self)))
             for name, feed in self.feeds().items():
                 tg.create_task(self.keep_running(name, feed))
