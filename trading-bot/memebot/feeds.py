@@ -22,10 +22,10 @@ from .store import Store, day_start
 log = logging.getLogger("memebot.feeds")
 ADDRESS = re.compile(r"(?<![1-9A-HJ-NP-Za-km-z])[1-9A-HJ-NP-Za-km-z]{32,44}(?![1-9A-HJ-NP-Za-km-z])")
 GOOD = set("launch launches launched listing listed lists partnership partners surges soars rallies "
-           "approval approved adopts integrates bullish record buys burn upgrade".split())
+           "rebounds jumps approval approved adopts integrates bullish record buys burn upgrade".split())
 BAD = set("hack hacked exploit exploited rug rugged scam fraud lawsuit sues sued arrested charged "
           "delist delisted delisting crash crashes plunges dumps drained breach investigation "
-          "halted bankrupt insolvent phishing warning avoid".split())
+          "seizes seized ponzi halted bankrupt insolvent phishing warning avoid".split())
 
 
 def tone(text: str) -> int:

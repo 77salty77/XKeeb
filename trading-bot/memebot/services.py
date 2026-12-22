@@ -27,7 +27,7 @@ def num(value, default=0.0) -> float:
 class Rpc:
     def __init__(self, http: Http, url: str):
         self.http, self.url = http, url
-        self.limiter = Limiter(3 if "api.mainnet-beta.solana.com" in url else 10)
+        self.limiter = Limiter(2 if "api.mainnet-beta.solana.com" in url else 10)
 
     async def call(self, method: str, params: list):
         body = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
@@ -147,7 +147,8 @@ class DexScreener:
         created = num(p.get("pairCreatedAt")) / 1000
         return Snapshot(
             mint=base.get("address", ""), symbol=str(base.get("symbol", "?"))[:20],
-            dex=p.get("dexId", ""), liquidity_usd=None if liq is None else num(liq),
+            dex=p.get("dexId", ""), pair=p.get("pairAddress", ""),
+            liquidity_usd=None if liq is None else num(liq),
             market_cap_usd=num(p.get("marketCap") or p.get("fdv")),
             volume_m5=num((p.get("volume") or {}).get("m5")),
             buys_m5=int(num(m5.get("buys"))), sells_m5=int(num(m5.get("sells"))),

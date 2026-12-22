@@ -60,6 +60,7 @@ class Snapshot:
     mint: str
     symbol: str = "?"
     dex: str = ""
+    pair: str = ""
     liquidity_usd: float | None = None
     market_cap_usd: float = 0
     volume_m5: float = 0

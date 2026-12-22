@@ -37,7 +37,7 @@ def top10_pct(report: dict) -> float:
     return sum(sorted(pcts, reverse=True)[:10])
 
 
-def check_report(report: dict, cfg: SafetyCfg) -> None:
+def check_report(report: dict, cfg: SafetyCfg, snap: Snapshot) -> None:
     if report.get("rugged"):
         raise Unsafe("marked as rugged")
     score = report.get("score_normalised")
@@ -48,7 +48,9 @@ def check_report(report: dict, cfg: SafetyCfg) -> None:
     if not report.get("topHolders"):
         raise Unsafe("holder list unavailable")
     share = top10_pct(report)
-    if share > cfg.max_top10_holders_pct:
+    established = (snap.market_cap_usd >= cfg.established_market_cap_usd
+                   and snap.age_min >= cfg.established_age_days * 1440)
+    if share > (cfg.established_top10_holders_pct if established else cfg.max_top10_holders_pct):
         raise Unsafe(f"top 10 holders own {share:.0f}%")
 
 
@@ -79,7 +81,7 @@ class Safety:
             on_curve = new_launch and snap.liquidity_usd is None
             if not on_curve and (snap.liquidity_usd or 0) < self.cfg.min_liquidity_usd:
                 raise Unsafe(f"liquidity only ${snap.liquidity_usd or 0:,.0f}")
-            check_report(await self.rug.report(mint), self.cfg)
+            check_report(await self.rug.report(mint), self.cfg, snap)
             return snap, await self.roundtrip(mint, lamports, max_loss)
         except HttpError as e:
             raise Unsafe(f"could not check: {e}") from None

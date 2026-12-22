@@ -18,7 +18,7 @@ class HttpError(Exception):
 
 class Limiter:
     def __init__(self, per_second: float):
-        self.gap = 1 / per_second
+        self.base = self.gap = 1 / per_second
         self.next = 0.0
 
     async def wait(self) -> None:
@@ -27,6 +27,14 @@ class Limiter:
         self.next = slot + self.gap
         if slot > now:
             await asyncio.sleep(slot - now)
+
+    def slow_down(self) -> None:
+        """The server said 'too many requests': pause everyone, then go slower."""
+        self.gap = min(self.gap * 1.5, max(5.0, self.base))
+        self.next = max(self.next, time.monotonic() + 8)
+
+    def speed_up(self) -> None:
+        self.gap = max(self.base, self.gap * 0.98)
 
 
 class Http:
@@ -63,7 +71,8 @@ class Http:
     async def fetch(self, url, *, method="GET", params=None, body=None, headers=None,
                     limiter: Limiter | None = None, tries: int = 3) -> bytes:
         host = urlsplit(url).hostname or "?"
-        for attempt in range(1, tries + 1):
+        attempt = throttled = 0
+        while True:
             if limiter:
                 await limiter.wait()
             try:
@@ -72,14 +81,20 @@ class Http:
                 err = HttpError(host, 0, type(e).__name__)
             else:
                 if status < 400:
+                    if limiter:
+                        limiter.speed_up()
                     return data
                 err = HttpError(host, status, data[:200].decode("utf-8", "replace"))
+                if status == 429 and limiter and tries > 1 and throttled < 5:
+                    throttled += 1
+                    limiter.slow_down()
+                    continue
                 if status != 429 and status < 500:
                     raise err
-            if attempt == tries:
+            attempt += 1
+            if attempt >= tries:
                 raise err
             await asyncio.sleep(2 ** (attempt - 1))
-        raise AssertionError("unreachable")
 
     async def json(self, url, **kw):
         import json

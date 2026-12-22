@@ -17,12 +17,13 @@ from memebot.broker import TradeFailed, load_keypair, sign
 from memebot.chain import Swap, grade, parse_swap
 from memebot.config import (LAMPORTS, LIVE_PHRASE, Config, ConfigError, Exits, Leader, Secrets,
                             _merge, load_config, load_secrets, validate)
+from memebot.discover import human_pace, promising, traders_of
 from memebot.engine import Engine
 from memebot.feeds import (CopyFeed, NewsFeed, SnipeFeed, SocialFeed, addresses, parse_feed,
                            scalp_ok, tone)
 from memebot.models import ExitSignal, Position, Quote, Signal, Snapshot
-from memebot.net import HttpError
-from memebot.safety import Unsafe, check_mint, top10_pct
+from memebot.net import Http, HttpError, Limiter
+from memebot.safety import Unsafe, check_mint, check_report, top10_pct
 from memebot.services import USDC, WSOL, DexScreener
 from memebot.store import Store
 
@@ -533,3 +534,47 @@ async def test_whole_bot_runs_and_sell_all_works(world, tmp_path):
             break
     assert not e.store.open_positions() and not e.store.get("flatten")
     task.cancel()
+
+
+# ---------- discovering traders ----------
+def test_discovery_filters():
+    now = time.time()
+    assert human_pace([{"blockTime": now - i * 3600} for i in range(100)])
+    assert not human_pace([{"blockTime": now - i} for i in range(1000)])
+    assert not human_pace([{"blockTime": now}] * 5)
+    assert promising(grade(trades(5), 10 ** 6))
+    assert not promising(grade(trades(5, gain=-0.2), 10 ** 6))
+
+
+async def test_discovery_finds_a_trader_whose_fee_was_paid_by_an_app(world):
+    e = engine(world)
+    t = tx(WALLET, 0, 1000, -LAMPORTS, payer=False)
+    t["transaction"]["message"]["accountKeys"] = [{"pubkey": "x", "signer": True}, {"pubkey": WALLET, "signer": True}]
+    world.txs, world.sigs = {"b": t}, [{"signature": "b"}]
+    assert await traders_of(e.rpc, "pool", MINT, 200) == [WALLET]
+
+
+def test_big_old_coins_get_a_looser_holder_limit():
+    report = {"score_normalised": 1, "topHolders": [{"address": "exchange", "pct": 45}]}
+    big = Snapshot(MINT, market_cap_usd=2e8, age_min=400 * 1440)
+    check_report(report, Config().safety, big)
+    for other in (Snapshot(MINT, market_cap_usd=2e8, age_min=60), Snapshot(MINT, market_cap_usd=1e6, age_min=400 * 1440)):
+        with pytest.raises(Unsafe):
+            check_report(report, Config().safety, other)
+
+
+async def test_http_slows_down_when_throttled_and_gives_up_on_real_errors(monkeypatch):
+    h, limiter, answers = Http(), Limiter(1000), [(429, b""), (429, b""), (200, b"{}")]
+    monkeypatch.setattr(Limiter, "slow_down", lambda self: setattr(self, "gap", self.gap * 2))
+
+    async def once(*a):
+        return answers.pop(0)
+    monkeypatch.setattr(h, "_once", once)
+    assert await h.json("https://x.test/", limiter=limiter) == {}
+    assert limiter.gap > limiter.base
+    answers[:] = [(404, b"no")]
+    with pytest.raises(HttpError):
+        await h.json("https://x.test/", limiter=limiter)
+    answers[:] = [(429, b"")]
+    with pytest.raises(HttpError):  # a trade is sent once, whatever the answer
+        await h.fetch("https://x.test/", limiter=limiter, tries=1)

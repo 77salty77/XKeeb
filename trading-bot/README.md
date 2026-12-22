@@ -8,22 +8,21 @@ whether it makes anything. Only ever fund it with money you can lose completely.
 
 ## Start (needs Python 3.11 or newer)
 
-```
-cd trading-bot
-python3 -m venv .venv
-source .venv/bin/activate          # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
-cp config.example.toml config.toml
-cp .env.example .env
-python -m memebot doctor           # tests every connection
-python -m memebot run              # starts paper trading
-```
+- **Mac or Linux:** run `./start.sh`
+- **Windows:** double-click `start.bat`
+
+That installs what it needs, creates your `config.toml` and `.env`, tests every connection and
+starts paper trading. It needs no accounts or keys.
 
 The bot must stay on to work. While it is off, nothing watches your stop-losses.
+
+For the other commands, open a second terminal in this folder and first run
+`source .venv/bin/activate` (Windows: `.venv\Scripts\activate`).
 
 | Command (`python -m memebot ...`) | What it does |
 |---|---|
 | `status` | Profit, open positions, which strategies win, why ideas were skipped |
+| `discover` | Searches trending coins for traders with a good record, ready to paste into `config.toml` |
 | `vet WALLET` | Grades a trader's real on-chain record |
 | `research TOKEN` | Runs the safety checks on one token |
 | `stop` / `resume` | Pauses / allows new trades. `resume` also resets the total loss limit |
@@ -49,7 +48,7 @@ Only Solana is supported, not Base, BNB Chain or other networks fomo offers.
 | `snipe` | A pump.fun launch survives its first minute with strong buying | Nothing |
 | `scalp` | A liquid trending token has rising price and volume | Nothing |
 | `social` | An X account you chose posts a token's contract address | X API credits |
-| `news` | A good headline names a keyword you linked to a token. Bad ones trigger a sale | Keywords |
+| `news` | A good headline names a linked coin (five are preset). Bad ones trigger a sale | Nothing |
 
 X tickers such as `$WIF` are ignored on purpose, because anyone can create a copycat.
 

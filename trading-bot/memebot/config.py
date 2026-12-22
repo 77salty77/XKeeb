@@ -48,6 +48,10 @@ class SafetyCfg:
     min_liquidity_usd: float = 15000
     max_rugcheck_score: float = 40
     max_top10_holders_pct: float = 35
+    # Big old coins sit in exchange wallets, which look like a few giant holders.
+    established_market_cap_usd: float = 50_000_000
+    established_age_days: float = 180
+    established_top10_holders_pct: float = 60
     max_roundtrip_loss_pct: float = 8
 
 

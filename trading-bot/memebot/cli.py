@@ -69,6 +69,24 @@ async def vet(cfg, secrets, address: str) -> int:
     return 0 if g.ok else 1
 
 
+async def discover(cfg, secrets, minutes: float) -> int:
+    from .discover import find
+    from .services import DexScreener, Jupiter, Rpc
+    async with Http() as http:
+        found = await find(Rpc(http, secrets.rpc_url), Jupiter(http, secrets.jupiter_key),
+                           DexScreener(http), cfg.copy.vet_transactions, minutes * 60,
+                           extra=[*cfg.scalp.watch, *cfg.news.keywords.values()])
+    if not found:
+        print("nobody passed this time; that is common. Try again later.")
+        return 1
+    print("\n# Paste into config.toml. A good record is not a promise.")
+    for i, (wallet, g) in enumerate(found, 1):
+        print(f"\n# {g.tokens_closed} tokens, {g.win_rate:.0%} wins, {g.realized_sol:+.1f} SOL, "
+              f"holds {g.median_hold_min:.0f} min\n[[copy.leaders]]\n"
+              f'name = "trader{i}"\naddress = "{wallet}"')
+    return 0
+
+
 async def research(cfg, secrets, mint: str) -> int:
     from .engine import Engine
     from .safety import Unsafe
@@ -165,6 +183,8 @@ def main(argv=None) -> None:
                        ("sell-all", "stop, and sell everything (the bot must be running)")]:
         sub.add_parser(name, help=text)
     sub.add_parser("vet", help="grade a trader's wallet").add_argument("address")
+    sub.add_parser("discover", help="search trending coins for traders worth following").add_argument(
+        "--minutes", type=float, default=15)
     sub.add_parser("research", help="check one token").add_argument("mint")
     a = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname).1s %(message)s",
@@ -173,6 +193,8 @@ def main(argv=None) -> None:
         cfg, secrets = load_config(a.config), load_secrets()
         if a.cmd == "vet":
             sys.exit(asyncio.run(vet(cfg, secrets, a.address)))
+        if a.cmd == "discover":
+            sys.exit(asyncio.run(discover(cfg, secrets, a.minutes)))
         if a.cmd == "doctor":
             sys.exit(asyncio.run(doctor(cfg, secrets)))
         if a.cmd == "research":
