@@ -1,0 +1,83 @@
+# memebot
+
+A Solana memecoin bot. It follows real traders, snipes new launches, scalps momentum, and
+reacts to X posts and news. It starts in **paper mode**: real prices, pretend money.
+
+**Most memecoins go to zero, and this bot has no proven edge.** Use paper mode to find out
+whether it makes anything. Only ever fund it with money you can lose completely.
+
+## Start (needs Python 3.11 or newer)
+
+```
+cd trading-bot
+python3 -m venv .venv
+source .venv/bin/activate          # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+cp config.example.toml config.toml
+cp .env.example .env
+python -m memebot doctor           # tests every connection
+python -m memebot run              # starts paper trading
+```
+
+The bot must stay on to work. While it is off, nothing watches your stop-losses.
+
+| Command (`python -m memebot ...`) | What it does |
+|---|---|
+| `status` | Profit, open positions, which strategies win, why ideas were skipped |
+| `vet WALLET` | Grades a trader's real on-chain record |
+| `research TOKEN` | Runs the safety checks on one token |
+| `stop` / `resume` | Pauses / allows new trades. `resume` also resets the total loss limit |
+| `sell-all` | Pauses and sells everything (the bot must be running) |
+
+## Using it with the fomo app
+
+I found no public fomo API, so the bot does not log in to fomo. It works on the blockchain,
+where fomo trades happen anyway:
+
+- **Following fomo traders:** put their Solana wallet address under `[[copy.leaders]]` in
+  `config.toml`. The bot sees their trades whichever app they use.
+- **Your money:** use a separate new wallet for the bot and send SOL to it from fomo.
+  Exporting your main fomo key would give this program control of everything in that wallet.
+
+Only Solana is supported, not Base, BNB Chain or other networks fomo offers.
+
+## What each part does
+
+| Part | Buys when | Needs |
+|---|---|---|
+| `copy` | A trader you follow buys, and the price has not run away yet. Sells when they sell | Wallet addresses |
+| `snipe` | A pump.fun launch survives its first minute with strong buying | Nothing |
+| `scalp` | A liquid trending token has rising price and volume | Nothing |
+| `social` | An X account you chose posts a token's contract address | X API credits |
+| `news` | A good headline names a keyword you linked to a token. Bad ones trigger a sale | Keywords |
+
+X tickers such as `$WIF` are ignored on purpose, because anyone can create a copycat.
+
+**Learning** means this: the bot tracks the average return of every strategy, trader and X
+account, bets more on those that earn, and cuts off those that lose. It is simple statistics,
+not a prediction engine.
+
+**Before any buy** the token must have no mint or freeze authority and no hidden tax features,
+pass RugCheck and holder limits, and survive a simulated buy-and-sell-back. If a check cannot
+be completed, the bot does not buy. These catch common scams, not all of them.
+
+## Going live
+
+1. Run paper mode for a few weeks and read `status`.
+2. Get a free Jupiter key and your own RPC URL, and put both in `.env`.
+3. Put a new wallet's key in `.env`, and set `LIVE_CONFIRM=I ACCEPT LOSSES`.
+4. Set `mode = "live"` in `config.toml`.
+
+Even then, a strategy trades real money only after 20 finished trades with a positive average.
+Until then it stays on paper. Loss limits in `[risk]` stop new trades, but they cannot
+guarantee a maximum loss: a token can crash faster than any stop-loss can sell.
+
+At 0.1 SOL a trade, fees and account rent cost about 3% per round trip, before slippage.
+Paper mode charges for all of this.
+
+## Tests
+
+```
+pip install -r requirements-dev.txt
+pytest
+```

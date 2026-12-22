@@ -1,0 +1,529 @@
+"""Everything runs offline against a fake market that speaks the services' JSON."""
+import asyncio
+import base64
+import time
+
+import pytest
+from solders.hash import Hash
+from solders.instruction import AccountMeta, Instruction
+from solders.keypair import Keypair
+from solders.message import MessageV0, to_bytes_versioned
+from solders.pubkey import Pubkey
+from solders.signature import Signature
+from solders.transaction import VersionedTransaction
+
+from memebot import exits
+from memebot.broker import TradeFailed, load_keypair, sign
+from memebot.chain import Swap, grade, parse_swap
+from memebot.config import (LAMPORTS, LIVE_PHRASE, Config, ConfigError, Exits, Leader, Secrets,
+                            _merge, load_config, load_secrets, validate)
+from memebot.engine import Engine
+from memebot.feeds import (CopyFeed, NewsFeed, SnipeFeed, SocialFeed, addresses, parse_feed,
+                           scalp_ok, tone)
+from memebot.models import ExitSignal, Position, Quote, Signal, Snapshot
+from memebot.net import HttpError
+from memebot.safety import Unsafe, check_mint, top10_pct
+from memebot.services import USDC, WSOL, DexScreener
+from memebot.store import Store
+
+MINT = str(Pubkey.from_bytes(bytes([7] * 32)))
+WALLET = str(Pubkey.from_bytes(bytes([9] * 32)))
+KEY = Keypair()
+
+
+def swap_tx(key, extra_signer=None):
+    metas = [AccountMeta(key.pubkey(), True, True)]
+    if extra_signer:
+        metas.append(AccountMeta(extra_signer.pubkey(), True, False))
+    payer = extra_signer.pubkey() if extra_signer else key.pubkey()
+    msg = MessageV0.try_compile(payer, [Instruction(Pubkey.default(), b"x", metas)], [], Hash.default())
+    n = msg.header.num_required_signatures
+    return base64.b64encode(bytes(VersionedTransaction.populate(msg, [Signature.default()] * n))).decode()
+
+
+class World:
+    """price = lamports per raw token unit."""
+
+    def __init__(self):
+        self.price, self.spread, self.routes = 100.0, 0.005, True
+        self.mint_info = {"mintAuthority": None, "freezeAuthority": None, "extensions": []}
+        self.report = {"score_normalised": 5, "rugged": False, "topHolders": [{"address": "h", "pct": 5}]}
+        self.tokens, self.sol = 0, 5 * LAMPORTS
+        self.execute_mode, self.executed, self.rpc_down = "ok", 0, False
+        self.pending = None
+        self.txs, self.sigs, self.posts, self.queries = {}, [], [], []
+
+    async def json(self, url, *, method="GET", params=None, body=None, headers=None, limiter=None, tries=3):
+        if url.endswith("/order"):
+            return self.order(params)
+        if url.endswith("/execute"):
+            return self.execute()
+        if "dexscreener" in url:
+            return [{"baseToken": {"address": m, "symbol": "TEST"}, "dexId": "raydium",
+                     "liquidity": {"usd": 90000}, "marketCap": 50000, "pairCreatedAt": 1000,
+                     "volume": {"m5": 40000}, "txns": {"m5": {"buys": 80, "sells": 20}},
+                     "priceChange": {"m5": 5, "h1": 9}} for m in url.rsplit("/", 1)[1].split(",")]
+        if "rugcheck" in url:
+            return self.report
+        if "api.x.com" in url:
+            self.queries.append(params)
+            return {"data": self.posts}
+        return {"result": self.rpc(body["method"], body["params"])}
+
+    def order(self, p):
+        amount = int(p["amount"])
+        if p["outputMint"] == USDC:
+            return {"outAmount": str(amount * 200 // 1000)}  # SOL = $200
+        if not self.routes:
+            raise HttpError("jup", 400, "No routes found")
+        buy = p["inputMint"] == WSOL
+        out = int((amount / self.price if buy else amount * self.price) * (1 - self.spread))
+        self.pending = (buy, amount, out)
+        return {"outAmount": str(out), "requestId": "r",
+                "transaction": swap_tx(KEY) if p.get("taker") else None}
+
+    def execute(self):
+        self.executed += 1
+        if self.execute_mode in ("fail", "blackout"):
+            if self.execute_mode == "blackout":
+                self.rpc_down = True
+                self.settle()
+                raise HttpError("jup", 0, "timeout")
+            return {"status": "Failed", "code": -1, "error": "slippage"}
+        out = self.settle()
+        if self.execute_mode == "lost_reply":
+            raise HttpError("jup", 0, "timeout")
+        return {"status": "Success", "signature": "sig", "outputAmountResult": str(out)}
+
+    def settle(self):
+        buy, amount, out = self.pending
+        self.tokens += out if buy else -amount
+        self.sol += -amount if buy else out
+        return out
+
+    def rpc(self, method, params):
+        if self.rpc_down:
+            raise HttpError("rpc", 503)
+        if method == "getAccountInfo":
+            return {"value": {"data": {"parsed": {"type": "mint", "info": self.mint_info}}}}
+        if method == "getBalance":
+            return {"value": self.sol}
+        if method == "getTokenAccountsByOwner":
+            return {"value": [{"account": {"data": {"parsed": {"info": {
+                "tokenAmount": {"amount": str(self.tokens)}}}}}}] if self.tokens else []}
+        if method == "getSignaturesForAddress":
+            until, out = params[1].get("until"), []
+            for s in self.sigs:
+                if s["signature"] == until:
+                    break
+                out.append(s)
+            return out[:params[1]["limit"]]
+        if method == "getTransaction":
+            return self.txs[params[0]]
+        raise AssertionError(method)
+
+
+@pytest.fixture
+def world():
+    return World()
+
+
+def engine(world, live=False, **learning):
+    cfg = Config(mode="live" if live else "paper")
+    for k, v in learning.items():
+        setattr(cfg.learning, k, v)
+    secrets = Secrets(private_key=str(KEY), live_confirm=LIVE_PHRASE) if live else Secrets()
+    e = Engine(cfg, secrets, Store(":memory:"), world)
+    if e.live:
+        e.live.poll_s, e.live.settle_s = 0.001, 0.005
+    return e
+
+
+def tx(wallet, before, after, lamports, ts=None, payer=True, usdc=0):
+    rows = lambda qty, usd: [{"owner": wallet, "mint": m, "uiTokenAmount": {"amount": str(q)}}
+                             for m, q in ((MINT, qty), (USDC, usd)) if q]
+    keys = [wallet, "x"] if payer else ["x", wallet]
+    i = 0 if payer else 1
+    pre, post = [10 ** 12] * 2, [10 ** 12] * 2
+    post[i] += lamports - (5000 if payer else 0)
+    return {"blockTime": ts or time.time(), "transaction": {"message": {"accountKeys": keys}},
+            "meta": {"err": None, "fee": 5000, "preBalances": pre, "postBalances": post,
+                     "preTokenBalances": rows(before, 10 ** 9), "postTokenBalances": rows(after, 10 ** 9 + usdc)}}
+
+
+# ---------- full trades, paper ----------
+async def test_paper_trade_take_profit_then_trailing_stop(world):
+    e = engine(world)
+    assert "PAPER BUY" in await e.consider(Signal("scalp", MINT, "momentum"))
+    p, = e.store.open_positions()
+    assert p.paper and world.executed == 0
+    world.price *= 1.3
+    await e.review(p)
+    p, = e.store.open_positions()
+    assert p.tp_done and 0.49 < p.qty / p.qty_initial < 0.51
+    world.price *= 0.85
+    await e.review(p)
+    assert not e.store.open_positions()
+    done, = e.store.closed("strategy", "scalp", 5)
+    assert done.reason == "trailing-stop" and done.pnl > 0
+    assert done.pnl == e.store.realized(True)  # both ledgers agree
+    assert e.store.paper_cash(10 * LAMPORTS) == 10 * LAMPORTS + done.pnl
+
+
+async def test_paper_flat_price_loses_money_to_costs(world):
+    e = engine(world)
+    await e.consider(Signal("copy", MINT, "w"))
+    await e.sell(e.store.open_positions()[0], 1, "test")
+    assert e.store.realized(True) < 0
+
+
+async def test_stop_loss(world):
+    e = engine(world)
+    await e.consider(Signal("scalp", MINT, "m"))
+    world.price *= 0.85
+    await e.review(e.store.open_positions()[0])
+    assert e.store.closed("strategy", "scalp", 1)[0].reason == "stop-loss"
+
+
+async def test_rugged_paper_position_is_total_loss_but_an_outage_is_not(world, monkeypatch):
+    e = engine(world)
+    await e.consider(Signal("scalp", MINT, "m"))
+    p, = e.store.open_positions()
+
+    async def down(*a, **k):
+        raise HttpError("jup", 503)
+    with monkeypatch.context() as m:
+        m.setattr(e.jup, "order", down)
+        await e.review(p)
+    assert not e.no_route and e.store.open_positions()
+    world.routes = False
+    await e.review(p)
+    e.no_route[p.id] -= 700
+    await e.review(p)
+    done, = e.store.closed("strategy", "scalp", 1)
+    assert done.reason == "rugged" and done.pnl == -done.cost - done.fees
+
+
+# ---------- refusals ----------
+@pytest.mark.parametrize("change,why", [
+    (lambda w: w.mint_info.update(mintAuthority="x"), "print more"),
+    (lambda w: w.mint_info.update(freezeAuthority="x"), "freeze"),
+    (lambda w: w.mint_info.update(extensions=[{"extension": "permanentDelegate"}]), "permanentDelegate"),
+    (lambda w: w.report.update(rugged=True), "rugged"),
+    (lambda w: w.report.pop("score_normalised"), "no score"),
+    (lambda w: w.report.update(topHolders=[{"address": "a", "pct": 70}]), "top 10"),
+    (lambda w: setattr(w, "spread", 0.08), "loses"),
+    (lambda w: setattr(w, "routes", False), "cannot buy and sell"),
+    (lambda w: setattr(w, "rpc_down", True), "could not check"),
+])
+async def test_unsafe_tokens_are_refused(world, change, why):
+    change(world)
+    e = engine(world)
+    result = await e.consider(Signal("copy", MINT, "w"))
+    assert result.startswith("skip") and why in result
+    assert not e.store.open_positions() and not e.store.pending()
+
+
+async def test_refuses_duplicates_stale_and_chasing(world):
+    e = engine(world)
+    assert "too late" in await e.consider(Signal("copy", MINT, "w", ts=time.time() - 99))
+    assert "above the leader" in await e.consider(Signal("copy", MINT, "w", leader_price=80))
+    assert "BUY" in await e.consider(Signal("copy", MINT, "w", leader_price=99))
+    assert "already in" in await e.consider(Signal("snipe", MINT, "p"))
+    await e.sell(e.store.open_positions()[0], 1, "x")
+    assert "traded recently" in await e.consider(Signal("snipe", MINT, "p"))
+
+
+def closed_trade(store, pnl_sol, paper=True, strategy="scalp", source="m", cost_sol=0.1):
+    pid = store.create_pending("mint", strategy, source, paper, 1)
+    cost = int(cost_sol * LAMPORTS)
+    store.confirm(pid, cost, 1000, 0, "")
+    p = [x for x in store.open_positions() if x.id == pid][0]
+    store.record_sell(p, 1000, cost + int(pnl_sol * LAMPORTS), 0, "x")
+
+
+async def test_loss_limits_and_halt(world):
+    e = engine(world)
+    e.store.set("halt", True)
+    assert "stopped by you" in await e.consider(Signal("scalp", MINT, "m"))
+    e.store.set("halt", False)
+    closed_trade(e.store, -0.31, cost_sol=0.4)
+    assert "daily loss" in await e.consider(Signal("scalp", MINT, "m"))
+
+
+def test_position_size_is_always_capped(world):
+    e = engine(world)
+    assert e.risk.size(True, 10 * LAMPORTS, 100) == int(0.2 * LAMPORTS)
+    with pytest.raises(Exception, match="free money"):
+        e.risk.size(True, int(0.055 * LAMPORTS), 1)
+
+
+# ---------- learning ----------
+def test_learner_mutes_losers_and_gates_real_money(world):
+    e = engine(world)
+    assert e.learner.verdict("scalp", "m")[:2] == (1.0, False)
+    for _ in range(20):
+        closed_trade(e.store, 0.02)
+    mult, live, _ = e.learner.verdict("scalp", "m")
+    assert live and 1 < mult <= 1.5
+    for _ in range(40):
+        closed_trade(e.store, -0.02)
+    assert e.learner.verdict("scalp", "m")[:2] == (0.25, False)
+
+
+def test_one_moonshot_does_not_rescue_a_losing_strategy(world):
+    e = engine(world)
+    closed_trade(e.store, 10)
+    for _ in range(19):
+        closed_trade(e.store, -0.02)
+    assert not e.learner.verdict("scalp", "m")[1]
+
+
+# ---------- live ----------
+async def test_live_mode_uses_paper_until_strategy_is_proven(world):
+    e = engine(world, live=True)
+    assert "PAPER BUY" in await e.consider(Signal("scalp", MINT, "m"))
+    assert world.executed == 0
+
+
+async def test_live_buy_and_sell(world):
+    e = engine(world, live=True, live_min_trades=0)
+    assert "LIVE BUY" in await e.consider(Signal("scalp", MINT, "m"))
+    p, = e.store.open_positions()
+    assert not p.paper and p.qty == world.tokens
+    await e.sell(p, 1, "x")
+    assert world.tokens == 0 and not e.store.open_positions()
+
+
+async def test_lost_reply_is_settled_from_chain_without_sending_twice(world):
+    world.execute_mode = "lost_reply"
+    e = engine(world, live=True, live_min_trades=0)
+    assert "LIVE BUY" in await e.consider(Signal("scalp", MINT, "m"))
+    assert world.executed == 1 and e.store.open_positions()[0].qty == world.tokens
+
+
+async def test_failed_live_buy_leaves_nothing_behind(world):
+    world.execute_mode = "fail"
+    e = engine(world, live=True, live_min_trades=0)
+    assert "did not go through" in await e.consider(Signal("scalp", MINT, "m"))
+    assert not e.store.open_positions() and not e.store.pending()
+
+
+async def test_blackout_buy_is_kept_and_recovered(world):
+    world.execute_mode = "blackout"
+    e = engine(world, live=True, live_min_trades=0)
+    assert "UNCLEAR" in await e.consider(Signal("scalp", MINT, "m"))
+    assert len(e.store.pending()) == 1
+    world.rpc_down = False
+    await e.recover()
+    assert e.store.pending()  # too soon to judge
+    e.store.db.execute("UPDATE positions SET opened=opened-200")
+    await e.recover()
+    assert e.store.open_positions()[0].qty == world.tokens
+
+
+async def test_live_never_touches_tokens_you_already_hold(world):
+    world.tokens = 123
+    e = engine(world, live=True, live_min_trades=0)
+    assert "already holds" in await e.consider(Signal("scalp", MINT, "m"))
+    assert world.executed == 0
+
+
+async def test_token_sold_by_hand_is_dropped_and_not_learned_from(world):
+    e = engine(world, live=True, live_min_trades=0)
+    await e.consider(Signal("scalp", MINT, "m"))
+    world.tokens = 0
+    await e.sell(e.store.open_positions()[0], 1, "x")
+    assert e.store.open_positions()  # fresh buy: could be a lagging node
+    e.store.db.execute("UPDATE positions SET opened=opened-200")
+    await e.sell(e.store.open_positions()[0], 1, "x")
+    assert not e.store.open_positions() and e.learner.stats("strategy", "scalp").n == 0
+
+
+def test_live_needs_key_and_confirmation(world):
+    for s in (Secrets(), Secrets(private_key=str(KEY)), Secrets(private_key="junk", live_confirm=LIVE_PHRASE)):
+        with pytest.raises(ConfigError) as err:
+            Engine(Config(mode="live"), s, Store(":memory:"), world)
+        assert str(KEY) not in str(err.value) and "junk" not in str(err.value)
+    assert "private" not in repr(Secrets(private_key="hunter2")) and "hunter2" not in repr(Secrets(private_key="hunter2"))
+
+
+def test_signing_fills_only_our_slot():
+    other = Keypair()
+    out = VersionedTransaction.from_bytes(base64.b64decode(sign(swap_tx(KEY, other), KEY)))
+    keys = out.message.account_keys
+    mine = out.signatures[keys.index(KEY.pubkey())]
+    assert mine.verify(KEY.pubkey(), to_bytes_versioned(out.message))
+    assert out.signatures[keys.index(other.pubkey())] == Signature.default()
+    with pytest.raises(TradeFailed):
+        sign(swap_tx(other), KEY)
+    assert load_keypair(str(list(bytes(KEY)))) == KEY
+
+
+# ---------- following traders ----------
+def test_parse_swap_variants():
+    buy = parse_swap(tx(WALLET, 0, 1000, -LAMPORTS), WALLET, 200)
+    assert (buy.side, buy.qty, buy.lamports) == ("buy", 1000, LAMPORTS)
+    sell = parse_swap(tx(WALLET, 1000, 500, LAMPORTS), WALLET, 200)
+    assert sell.side == "sell" and sell.fraction == 0.5
+    # paid in USDC with someone else covering the network fee, as wallet apps often do
+    usdc = parse_swap(tx(WALLET, 0, 1000, 0, payer=False, usdc=-100_000_000), WALLET, 200)
+    assert usdc.side == "buy" and usdc.lamports == pytest.approx(LAMPORTS / 2)
+    assert parse_swap(tx(WALLET, 0, 1000, 0), WALLET, 200) is None          # airdrop
+    assert parse_swap(tx(WALLET, 0, 1000, -2_000_000), WALLET, 200) is None  # rent only
+    bad = tx(WALLET, 0, 1000, -LAMPORTS)
+    bad["meta"]["err"] = {"x": 1}
+    assert parse_swap(bad, WALLET, 200) is None
+
+
+async def test_copy_feed_ignores_history_then_follows(world):
+    e = engine(world)
+    e.cfg.copy.leaders = [Leader("bob", WALLET)]
+    e.cfg.copy.require_vet = False
+    got = []
+    feed = CopyFeed(e.cfg, e.store, e.rpc, e.jup, got.append)
+    bob, now = e.cfg.copy.leaders[0], time.time()
+    world.sigs = [{"signature": "old", "blockTime": now}]
+    await feed.poll(bob)
+    assert not got
+    world.txs = {"b": tx(WALLET, 0, 1000, -LAMPORTS), "s": tx(WALLET, 1000, 0, LAMPORTS)}
+    world.sigs = [{"signature": "s", "blockTime": now}, {"signature": "b", "blockTime": now}, *world.sigs]
+    await feed.poll(bob)
+    await feed.poll(bob)
+    assert [type(g) for g in got] == [Signal, ExitSignal]
+    assert got[0].leader_price == LAMPORTS / 1000 and got[1].fraction == 1.0
+    feed.approved.clear()  # failed vetting: no more buys, sells still count
+    feed.handle(bob, parse_swap(world.txs["b"], WALLET, 200))
+    feed.handle(bob, parse_swap(world.txs["s"], WALLET, 200))
+    assert [type(g) for g in got] == [Signal, ExitSignal, ExitSignal]
+
+
+async def test_leader_selling_closes_only_positions_copied_from_them(world):
+    e = engine(world)
+    await e.consider(Signal("copy", MINT, "wallet:a"))
+    await e.forced_exit(ExitSignal(MINT, 1.0, "leader-sold", "wallet:b"))
+    assert e.store.open_positions()
+    await e.forced_exit(ExitSignal(MINT, 1.0, "leader-sold", "wallet:a"))
+    assert not e.store.open_positions()
+
+
+def trades(n, gain=0.5, hold=600, start=0.0, gap=7200):
+    out = []
+    for i in range(n):
+        t = start + i * gap
+        out += [Swap("buy", f"m{i}", 100, LAMPORTS, 0, t), Swap("sell", f"m{i}", 100, LAMPORTS * (1 + gain), 1, t + hold)]
+    return out
+
+
+def test_grading_wallets():
+    now = 10 ** 6
+    assert grade(trades(15), now).ok
+    why = lambda s: " ".join(grade(s, now).reasons)
+    assert "need 10" in why(trades(3))
+    assert "not profitable" in why(trades(15, gain=-0.1))
+    assert "bot you cannot keep up" in why(trades(15, hold=5))
+    bags = [Swap("buy", f"bag{i}", 1, 5 * LAMPORTS, 0, 100) for i in range(5)]
+    assert "dead bags" in why(trades(15) + bags)
+    lucky = [Swap("buy", "L", 1, LAMPORTS, 0, 0), Swap("sell", "L", 1, 100 * LAMPORTS, 1, 900)]
+    assert "lucky" in why(trades(15) + lucky)
+    assert "insider" in why(trades(15) + [Swap("sell", f"i{i}", 1, LAMPORTS, 1, 50) for i in range(20)])
+    assert not grade([], now).ok
+
+
+# ---------- X and news ----------
+def test_addresses_and_tone():
+    assert addresses(f"buy {MINT} now, pay with {WSOL} $SOL https://t.co/abc") == [MINT]
+    assert addresses("0" * 40) == []
+    assert (tone("Coin surges after listing"), tone("Listing halted after hack"), tone("hello")) == (1, -1, 0)
+
+
+async def test_social_seeds_budget_and_signals(world):
+    e, got = engine(world), []
+    e.cfg.social.max_posts_per_day = 12
+    f = SocialFeed(e.cfg, e.store, world, "t", got.append)
+    world.posts = [{"id": "5", "author_id": "1", "text": MINT}]
+    await f.poll(["bob"])
+    assert not got and "since_id" not in world.queries[0]
+    world.posts = [{"id": "6", "author_id": "1", "text": f"gm {MINT}"},
+                   {"id": "7", "author_id": "1", "text": f"{MINT} is a scam"}]
+    await f.poll(["bob"])
+    assert [type(g) for g in got] == [Signal, ExitSignal] and world.queries[1]["since_id"] == "5"
+    await f.poll(["bob"])
+    assert len(world.queries) == 2  # daily budget is spent
+
+
+def test_news():
+    now = time.strftime("%a, %d %b %Y %H:%M:%S +0000", time.gmtime())
+    rss = f"<rss><channel><item><title>WIF surges</title><guid>1</guid><pubDate>{now}</pubDate></item></channel></rss>"
+    cfg, got = Config(), []
+    cfg.news.keywords = {"wif": MINT}
+    f = NewsFeed(cfg, None, got.append)
+    for _ in range(2):
+        for item in parse_feed(rss.encode()):
+            f.handle(*item)
+    f.handle("2", "Wifi surges", time.time())
+    f.handle("3", "WIF surges", time.time() - 9999)
+    assert len(got) == 1 and got[0].mint == MINT
+    with pytest.raises(ValueError):
+        parse_feed(b'<!DOCTYPE x [<!ENTITY a "b">]><rss/>')
+
+
+# ---------- small rules ----------
+def test_exit_rules():
+    r = Exits(20, 40, 0.5, 20, 60)
+    p = lambda **k: Position(**{**dict(id=1, mint="m", strategy="s", source="x", paper=1, status="open", cost=100,
+                             qty_initial=10, qty=10, proceeds=0, fees=0, opened=0, closed=None, peak=1,
+                             tp_done=0, last_value=0, reason="", note=""), **k})
+    assert exits.decide(p(), 1.0, 10, r) == (0.0, "")
+    assert exits.decide(p(), 0.8, 10, r)[1] == "stop-loss"
+    assert exits.decide(p(), 1.4, 10, r) == (0.5, "take-profit")
+    assert exits.decide(p(tp_done=1), 1.0, 10, r)[1] == "breakeven-stop"
+    assert exits.decide(p(tp_done=1, peak=2), 1.6, 10, r)[1] == "trailing-stop"
+    assert exits.decide(p(), 1.0, 3600, r)[1] == "time-limit"
+
+
+def test_filters_and_parsing():
+    s = DexScreener.parse({"baseToken": {"address": MINT}, "liquidity": None, "txns": None})
+    assert s.liquidity_usd is None and not scalp_ok(s, Config().scalp)
+    f = SnipeFeed(Config(), None, None, None)
+    f.on_launch({"mint": "a", "txType": "create", "solAmount": 50})
+    f.on_launch({"mint": "b", "txType": "create", "solAmount": 1})
+    f.on_launch({"message": "subscribed"})
+    assert list(f.waiting) == ["b"]
+    assert top10_pct({"topHolders": [{"address": "p", "owner": "pool", "pct": 80}, {"address": "h", "pct": 3}],
+                      "knownAccounts": {"pool": {"type": "AMM"}}}) == 3
+    with pytest.raises(Unsafe):
+        check_mint(None)
+
+
+def test_config(tmp_path):
+    cfg = load_config("config.example.toml")
+    assert cfg.mode == "paper" and cfg.copy.exits.max_hold_min == 720
+    c = _merge(Config(), {"copy": {"leaders": [{"name": "a", "address": "b"}]}}, "")
+    assert c.copy.leaders == [Leader("a", "b")]
+    for bad in ({"risk": {"trade_soll": 1}}, {"risk": {"trade_sol": "1"}}, {"risk": 1}):
+        with pytest.raises(ConfigError):
+            _merge(Config(), bad, "")
+    for bad in ({"mode": "yolo"}, {"risk": {"trade_sol": 5}}, {"risk": {"daily_loss_sol": 0}}):
+        with pytest.raises(ConfigError):
+            validate(_merge(Config(), bad, ""))
+
+
+async def test_whole_bot_runs_and_sell_all_works(world, tmp_path):
+    e = engine(world)
+    e.cfg.exit_poll_s = 0.01
+    e.feeds = lambda: {}
+    task = asyncio.create_task(e.run())
+    e.emit(Signal("copy", MINT, "w"))
+    for _ in range(200):
+        await asyncio.sleep(0.01)
+        if e.store.open_positions():
+            break
+    assert e.store.open_positions()
+    e.store.set("flatten", True)
+    for _ in range(200):
+        await asyncio.sleep(0.01)
+        if not e.store.open_positions() and not e.store.get("flatten"):
+            break
+    assert not e.store.open_positions() and not e.store.get("flatten")
+    task.cancel()
