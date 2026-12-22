@@ -12,7 +12,7 @@ from solders.pubkey import Pubkey
 from solders.signature import Signature
 from solders.transaction import VersionedTransaction
 
-from memebot import exits
+from memebot import chain, exits
 from memebot.broker import TradeFailed, load_keypair, sign
 from memebot.chain import Swap, grade, parse_swap
 from memebot.config import (LAMPORTS, LIVE_PHRASE, Config, ConfigError, Exits, Leader, Secrets,
@@ -603,3 +603,20 @@ async def test_whole_search_recommends_only_good_wallets(world, monkeypatch):
         MINT, pair="pool", liquidity_usd=9e4, volume_m5=9e4, buys_m5=90)))
     (wallet, g), = await find(e.rpc, e.jup, e.dex, 200, 5, want=1)
     assert wallet == WALLET and g.tokens_closed == 15 and g.realized_sol == pytest.approx(15)
+
+
+async def test_reading_a_record_survives_being_cut_off(world, monkeypatch):
+    monkeypatch.setattr(chain, "PAUSE_S", 0)
+    e = engine(world)
+    world.txs, world.sigs = {"b": tx(WALLET, 0, 1000, -LAMPORTS)}, [{"signature": "b"}]
+    real, failures = e.rpc.transaction, [429, 503, 0]
+
+    async def flaky(sig):
+        if failures:
+            raise HttpError("rpc", failures.pop())
+        return await real(sig)
+    monkeypatch.setattr(e.rpc, "transaction", flaky)
+    assert len(await chain.history(e.rpc, WALLET, 10, 200)) == 1
+    failures[:] = [403]
+    with pytest.raises(HttpError):  # a refusal is not a hiccup
+        await chain.history(e.rpc, WALLET, 10, 200)

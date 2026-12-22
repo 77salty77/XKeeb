@@ -1,11 +1,15 @@
 """Turn raw Solana transactions into 'wallet bought X', and grade a wallet's record."""
 from __future__ import annotations
 
+import asyncio
 import statistics
 from dataclasses import asdict, dataclass
 
 from .config import LAMPORTS
+from .net import HttpError
 from .services import MONEY, STABLES, WSOL, Rpc
+
+PAUSE_S = 20
 
 
 @dataclass
@@ -115,14 +119,26 @@ def grade(swaps: list[Swap], now: float) -> Grade:
     return g
 
 
+async def patiently(call, *args, **kw):
+    """Free servers cut off long reads. Wait and carry on instead of losing the whole record."""
+    for _ in range(8):
+        try:
+            return await call(*args, **kw)
+        except HttpError as e:
+            if e.status not in (0, 429) and e.status < 500:
+                raise
+            await asyncio.sleep(PAUSE_S)
+    return await call(*args, **kw)
+
+
 async def history(rpc: Rpc, wallet: str, count: int, sol_usd: float,
                   cache: dict | None = None) -> list[Swap]:
     """`cache` lets a longer second look reuse what a shorter first look already read."""
     cache = {} if cache is None else cache
     sigs: list[dict] = []
     while len(sigs) < count:
-        page = await rpc.signatures(wallet, min(1000, count - len(sigs)),
-                                    before=sigs[-1]["signature"] if sigs else None)
+        page = await patiently(rpc.signatures, wallet, min(1000, count - len(sigs)),
+                               before=sigs[-1]["signature"] if sigs else None)
         if not page:
             break
         sigs += page
@@ -131,7 +147,7 @@ async def history(rpc: Rpc, wallet: str, count: int, sol_usd: float,
         if not s.get("err"):
             sig = s["signature"]
             if sig not in cache:
-                cache[sig] = parse_swap(await rpc.transaction(sig), wallet, sol_usd)
+                cache[sig] = parse_swap(await patiently(rpc.transaction, sig), wallet, sol_usd)
             if cache[sig]:
                 swaps.append(cache[sig])
     return swaps
