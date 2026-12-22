@@ -149,6 +149,8 @@ class SnipeFeed:
         mint = msg.get("mint")
         if not mint or msg.get("txType") != "create":
             return
+        if msg.get("is_mayhem_mode"):
+            return  # pump.fun's own agent trades these at random, so buying is not real demand
         if num(msg.get("solAmount")) > self.cfg.max_creator_buy_sol:
             return  # creator loaded up on their own coin
         if len(self.waiting) < 500:

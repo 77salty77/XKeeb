@@ -496,6 +496,7 @@ def test_filters_and_parsing():
     f = SnipeFeed(Config(), None, None, None)
     f.on_launch({"mint": "a", "txType": "create", "solAmount": 50})
     f.on_launch({"mint": "b", "txType": "create", "solAmount": 1})
+    f.on_launch({"mint": "c", "txType": "create", "solAmount": 1, "is_mayhem_mode": True})
     f.on_launch({"message": "subscribed"})
     assert list(f.waiting) == ["b"]
     assert top10_pct({"topHolders": [{"address": "p", "owner": "pool", "pct": 80}, {"address": "h", "pct": 3}],
