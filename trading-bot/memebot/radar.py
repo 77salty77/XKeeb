@@ -202,6 +202,13 @@ class Gecko:
             return []
 
 
+    async def minutes(self, pair: str, start: float, stop: float) -> list[list]:
+        r = await self.http.json(f"{self.BASE}/{pair}/ohlcv/minute", limiter=self.limiter, params={
+            "limit": str(min(1000, int((stop - start) / 60) + 2)), "before_timestamp": str(int(stop)), "currency": "usd"})
+        rows = ((r.get("data") or {}).get("attributes") or {}).get("ohlcv_list") or []
+        return [c for c in rows if start - 60 <= c[0] <= stop]
+
+
 class Radar:
     def __init__(self, cfg: RadarCfg, safety: SafetyCfg, store: Store, http: Http, dex: DexScreener, rug: RugCheck):
         self.cfg, self.safety, self.store = cfg, safety, store

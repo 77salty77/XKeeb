@@ -54,16 +54,16 @@ def status(cfg, store: Store) -> None:
 
 async def vet(cfg, secrets, address: str) -> int:
     from .chain import judge
-    from .services import DexScreener, Jupiter, Rpc
+    from .services import Jupiter, Rpc
     async with Http() as http:
         print(f"reading the last {cfg.copy.vet_transactions} transactions, please wait...")
-        price = await Jupiter(http, secrets.jupiter_key).sol_usd()
-        g = await judge(Rpc(http, secrets.rpc_url), DexScreener(http), address,
-                        cfg.copy.vet_transactions, price)
+        jup = Jupiter(http, secrets.jupiter_key)
+        g = await judge(Rpc(http, secrets.rpc_url), jup, address, cfg.copy.vet_transactions, await jup.sol_usd())
     print(f"trades {g.trades}, finished tokens {g.tokens_closed}, win rate {g.win_rate:.0%}\n"
           f"realized {g.realized_sol:+.2f} SOL, unsold coins {g.unsold_gain_sol:+.2f} / {-g.stuck_sol:+.2f} SOL\n"
           f"best token is {g.best_token_share:.0%} of profit, median hold {g.median_hold_min:.0f} min, "
-          f"{g.trades_per_day:.0f} trades/day")
+          f"{g.trades_per_day:.0f} trades/day\n"
+          f"copying them 15 seconds late: {g.copied} trades, average {g.copy_gain:+.0%} after costs")
     print("OK TO FOLLOW (past results do not repeat reliably)" if g.ok else
           "DO NOT FOLLOW\n - " + "\n - ".join(g.reasons))
     return 0 if g.ok else 1
@@ -177,6 +177,16 @@ async def radar(cfg, store) -> int:
     return 0
 
 
+async def backtest(cfg, store) -> int:
+    from .backtest import Backtest, report
+    async with Http() as http:
+        def progress(n, total):
+            print(f"\rreading price history {n}/{total}", end="", flush=True)
+        r = await Backtest(cfg, store, http).run(progress)
+    print("\n\n" + report(r))
+    return 0
+
+
 async def run(cfg, secrets, store) -> None:
     from .engine import Engine
     async with Http() as http:
@@ -188,7 +198,8 @@ def main(argv=None) -> None:
     ap.add_argument("--config", default="config.toml")
     sub = ap.add_subparsers(dest="cmd", required=True)
     for name, text in [("run", "start the bot"), ("status", "profit, positions and what it has learned"),
-                       ("doctor", "test every connection"), ("radar", "scan the news stories for coins"), ("stop", "open no new trades"),
+                       ("doctor", "test every connection"), ("radar", "scan the news stories for coins"),
+                       ("backtest", "replay the bot's past ideas against real prices"), ("stop", "open no new trades"),
                        ("resume", "allow trades again and reset the total loss limit"),
                        ("sell-all", "stop, and sell everything (the bot must be running)")]:
         sub.add_parser(name, help=text)
@@ -215,6 +226,8 @@ def main(argv=None) -> None:
             status(cfg, store)
         elif a.cmd == "radar":
             sys.exit(asyncio.run(radar(cfg, store)))
+        elif a.cmd == "backtest":
+            sys.exit(asyncio.run(backtest(cfg, store)))
         elif a.cmd == "stop":
             store.set("halt", True)
             print("no new trades; open ones are still managed")

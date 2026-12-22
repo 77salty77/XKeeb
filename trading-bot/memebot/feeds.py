@@ -49,8 +49,8 @@ def addresses(text: str) -> list[str]:
 class CopyFeed:
     """Follows wallets on-chain, so it sees trades made from any app, fomo included."""
 
-    def __init__(self, cfg: Config, store: Store, rpc: Rpc, jup: Jupiter, dex: DexScreener, emit):
-        self.cfg, self.store, self.rpc, self.jup, self.dex, self.emit = cfg.copy, store, rpc, jup, dex, emit
+    def __init__(self, cfg: Config, store: Store, rpc: Rpc, jup: Jupiter, emit):
+        self.cfg, self.store, self.rpc, self.jup, self.emit = cfg.copy, store, rpc, jup, emit
         self.cursor: dict[str, str] = {}
         # Buys are copied only from approved leaders; sells are always acted on.
         self.approved = set() if self.cfg.require_vet else {x.address for x in self.cfg.leaders}
@@ -94,7 +94,7 @@ class CopyFeed:
             try:
                 if not saved or time.time() - saved["ts"] > 86400:
                     log.info("copy: checking %s's record, this takes a few minutes", leader.name)
-                    g = await judge(self.rpc, self.dex, leader.address, self.cfg.vet_transactions,
+                    g = await judge(self.rpc, self.jup, leader.address, self.cfg.vet_transactions,
                                     await self.jup.sol_usd())
                     saved = {"ts": time.time(), **g.dict()}
                     self.store.set(f"vet:{leader.address}", saved)

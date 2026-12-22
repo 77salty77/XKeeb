@@ -17,6 +17,7 @@ from pathlib import Path
 
 from aiohttp import web
 
+from .backtest import Backtest, Score, verdict
 from .chain import judge
 from .config import LAMPORTS
 from .feeds import addresses
@@ -72,6 +73,7 @@ class Jarvis:
         self.e, self.cfg, self.store = engine, engine.cfg.jarvis, engine.store
         self.token = secrets.token_urlsafe(24)
         self.started = time.time()
+        self.testing = False
         self.events = Events()
         self.pending: tuple[str, float] | None = None
         self.jobs: set[asyncio.Task] = set()
@@ -178,7 +180,8 @@ class Jarvis:
                 "positions": rows(self.store.open_positions()),
                 "trades": rows(self.store._positions("status='closed' ORDER BY closed DESC LIMIT 30")),
                 "need": self.e.cfg.learning.live_min_trades, "lucky": LUCKY,
-                "leaders": self.followed(), "fomo": self.fomo, "radar": self.radar_state(), "last": self.events.count,
+                "leaders": self.followed(), "fomo": self.fomo, "radar": self.radar_state(),
+                "backtest": self.backtest_state(), "last": self.events.count,
                 "events": [x for x in self.events.lines if x["id"] > after]}
 
     def radar_state(self) -> dict:
@@ -191,6 +194,13 @@ class Jarvis:
                 "good": bool(r["top"]), "watch": r["watch"], "stories": len(r["stories"]), "picks": picks,
                 "hits": self.e.radar.lessons()["hits"]}
 
+    def backtest_state(self) -> dict:
+        r = self.store.get("backtest")
+        if not r:
+            return {}
+        return {"ts": r["ts"], "size": r["size"], "rows": [
+            {"strategy": k, **v["now"], "verdict": verdict(Score(**v["now"]))} for k, v in r["strategies"].items()]}
+
     # -- commands --
     def job(self, coro) -> None:
         task = asyncio.create_task(coro)
@@ -199,7 +209,7 @@ class Jarvis:
 
     async def vet(self, address: str) -> None:
         try:
-            g = await judge(self.e.rpc, self.e.dex, address, self.e.cfg.copy.vet_transactions,
+            g = await judge(self.e.rpc, self.e.jup, address, self.e.cfg.copy.vet_transactions,
                             await self.e.jup.sol_usd())
         except (HttpError, NoRoute) as e:
             log.warning("ALERT: I could not finish checking that trader. %s", e)
@@ -229,6 +239,8 @@ class Jarvis:
             return text + "That is far too few to mean anything."
         text += f"Without the {LUCKY} luckiest it is {b['without_best']:+.3f}. "
         need = self.e.cfg.learning.live_min_trades
+        if b["closed"] <= 0:
+            return text + "So no, it is losing."
         if b["without_best"] <= 0:
             return text + "So no, it is not really profitable yet. Luck is carrying it."
         if b["trades"] < need:
@@ -323,6 +335,11 @@ class Jarvis:
                 self.job(self.scan())
                 return "Scanning the stories now. It takes a minute or two."
             return self.radar_line()
+        if has("backtest", "backtests", "back test", "backtesting", "replay"):
+            if not self.store.get("backtest") or has("run", "start", "now", "again", "new"):
+                self.job(self.backtest())
+                return "Replaying my past ideas against real prices. The price service is slow, so give it several minutes."
+            return self.backtest_line()
         if has("scoreboard", "hit rate", "picks", "watchlist"):
             return self.radar_line()
         if has("position", "positions", "holding", "open", "own"):
@@ -339,7 +356,7 @@ class Jarvis:
         if has("hello", "hi", "hey", "jarvis", "thanks"):
             return f"At your service, {self.cfg.call_me}."
         return ("I can: report, show positions, explain skips, pause, resume, sell everything, check a coin address, "
-                "vet or follow a trader's wallet, watch your fomo wallet, scan the news, and watch for a coin name.")
+                "vet or follow a trader's wallet, watch your fomo wallet, scan the news, watch for a coin name, and run a backtest.")
 
     async def scan(self) -> None:
         try:
@@ -348,6 +365,25 @@ class Jarvis:
             log.warning("ALERT: The news scan failed. %s", e)
             return
         log.info("ALERT: %s", self.radar_line())
+
+    async def backtest(self) -> None:
+        if self.testing:
+            return
+        self.testing = True
+        try:
+            await Backtest(self.e.cfg, self.store, self.e.http).run()
+        except HttpError as e:
+            log.warning("ALERT: The backtest failed. %s", e)
+            return
+        finally:
+            self.testing = False
+        log.info("ALERT: %s", self.backtest_line())
+
+    def backtest_line(self) -> str:
+        rows = self.backtest_state()["rows"]
+        return "Backtest: " + "; ".join(
+            f"{r['strategy']}, {r['n']} trades, {r['mean']:+.0%} each: {r['verdict']}" for r in rows) + "." if rows \
+            else "Nothing to replay yet. I need a few hours of practice first."
 
     def radar_line(self) -> str:
         r, l = self.store.get("radar"), self.e.radar.lessons()

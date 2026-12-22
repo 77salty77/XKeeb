@@ -5,7 +5,7 @@ import asyncio
 import logging
 import time
 
-from . import exits
+from . import backtest, exits
 from .broker import Gone, LiveBroker, PaperBroker, TradeFailed, Unclear, load_keypair
 from .config import LAMPORTS, Config, Secrets, check_live
 from .feeds import CopyFeed, NewsFeed, ScalpFeed, SnipeFeed, SocialFeed
@@ -25,6 +25,14 @@ DEAD_AFTER_S = 600
 
 def sol(lamports: float) -> str:
     return f"{lamports / LAMPORTS:.4f} SOL"
+
+
+class SelfTest:
+    def __init__(self, e: "Engine"):
+        self.e = e
+
+    async def run(self) -> None:
+        await backtest.keep_testing(self.e.cfg, self.e.store, self.e.http)
 
 
 class Engine:
@@ -128,6 +136,9 @@ class Engine:
             if chase > self.cfg.copy.max_chase_pct:
                 raise Refused(f"price already {chase:.0f}% above the leader's")
         self.risk.check_losses(paper, cash)
+        # Last, so the record shows which ideas the safety checks would have let through.
+        if self.cfg.learning.backtest_every_h and backtest.benched(self.store, s.strategy):
+            raise Refused(f"{s.strategy} is benched: it loses in the backtest")
         # Saved before sending, so a crash mid-trade is found on restart.
         pid = self.store.create_pending(s.mint, s.strategy, s.source, paper, amount,
                                         s.note or snap.symbol)
@@ -257,7 +268,7 @@ class Engine:
     def feeds(self) -> dict:
         c = self.cfg
         all_ = {
-            "copy": lambda: CopyFeed(c, self.store, self.rpc, self.jup, self.dex, self.emit),
+            "copy": lambda: CopyFeed(c, self.store, self.rpc, self.jup, self.emit),
             "snipe": lambda: SnipeFeed(c, self.http, self.dex, self.emit),
             "scalp": lambda: ScalpFeed(c, self.dex, self.emit),
             "social": lambda: SocialFeed(c, self.store, self.http, self.bearer, self.emit),
@@ -290,5 +301,7 @@ class Engine:
                 tg.create_task(self.keep_running("jarvis", Jarvis(self)))
             if self.cfg.radar.enabled:
                 tg.create_task(self.keep_running("radar", self.radar))
+            if self.cfg.learning.backtest_every_h:
+                tg.create_task(self.keep_running("backtest", SelfTest(self)))
             for name, feed in self.feeds().items():
                 tg.create_task(self.keep_running(name, feed))

@@ -50,7 +50,7 @@ async def traders_of(rpc: Rpc, pool: str, mint: str, sol_usd: float, sample: int
     return found
 
 
-async def examine(rpc: Rpc, dex: DexScreener, wallet: str, transactions: int, price: float) -> Grade | None:
+async def examine(rpc: Rpc, jup: Jupiter, wallet: str, transactions: int, price: float) -> Grade | None:
     """A short look first, and the full record only if that is good."""
     if not human_pace(await rpc.signatures(wallet, 1000)):
         return None
@@ -60,7 +60,7 @@ async def examine(rpc: Rpc, dex: DexScreener, wallet: str, transactions: int, pr
         log.info("%s: no (%d trades, %+.2f SOL)", wallet, first.trades, first.realized_sol - first.stuck_sol)
         return None
     log.info("%s: looks good, reading more", wallet)
-    g = await judge(rpc, dex, wallet, transactions, price, cache)
+    g = await judge(rpc, jup, wallet, transactions, price, cache)
     log.info("%s: %s", wallet, "PASSED" if g.ok else "; ".join(g.reasons))
     return g if g.ok else None
 
@@ -98,7 +98,7 @@ async def find(rpc: Rpc, jup: Jupiter, dex: DexScreener, transactions: int, seco
                     break
                 seen.add(w)
                 try:
-                    if g := await examine(rpc, dex, w, transactions, price):
+                    if g := await examine(rpc, jup, w, transactions, price):
                         good.append((w, g))
                 except HttpError as e:
                     log.warning("%s", e)

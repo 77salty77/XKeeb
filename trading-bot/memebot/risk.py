@@ -20,6 +20,8 @@ class RiskManager:
     def check_losses(self, paper: bool, cash: int) -> None:
         if self.store.get("halt"):
             raise Refused("stopped by you")
+        if not paper and self.store.get("limit_hit") == day_start():
+            raise Refused("daily loss limit reached")
         open_pos = self.store.open_positions(paper)
         # Open losses count against the limits; open gains do not offset anything.
         floating = sum(min(0, p.last_value - p.remaining_cost) for p in open_pos)
@@ -30,6 +32,9 @@ class RiskManager:
             this_morning = self.equity(paper, cash) - today
             limit = min(limit, this_morning * self.cfg.daily_loss_pct / 100)
         if today <= -limit:
+            # Real money stays stopped for the day, even if a deposit makes the loss look smaller.
+            if not paper:
+                self.store.set("limit_hit", day_start())
             raise Refused("daily loss limit reached")
         total = self.store.realized(paper) - self.store.get("loss_base_live", 0) + floating
         # The total limit guards real money. Paper keeps going so there is something to learn.

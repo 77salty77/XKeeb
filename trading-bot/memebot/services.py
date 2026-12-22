@@ -172,6 +172,12 @@ class DexScreener:
             volume_h24=num((p.get("volume") or {}).get("h24")),
             change_h24=None if change.get("h24") is None else num(change["h24"]))
 
+    async def pools(self, mint: str) -> list[Snapshot]:
+        """Everywhere a coin trades, busiest first."""
+        r = await self.http.json(f"{self.BASE}/token-pairs/v1/solana/{mint}", limiter=self.pairs_limit)
+        found = [self.parse(p) for p in r or []]
+        return sorted((s for s in found if s.mint == mint), key=lambda s: -s.volume_h24)
+
     async def search(self, text: str) -> list[Snapshot]:
         r = await self.http.json(f"{self.BASE}/latest/dex/search", params={"q": text}, limiter=self.pairs_limit)
         return [self.parse(p) for p in r.get("pairs") or [] if p.get("chainId") == "solana"]

@@ -393,7 +393,7 @@ async def test_copy_feed_ignores_history_then_follows(world):
     e.cfg.copy.leaders = [Leader("bob", WALLET)]
     e.cfg.copy.require_vet = False
     got = []
-    feed = CopyFeed(e.cfg, e.store, e.rpc, e.jup, e.dex, got.append)
+    feed = CopyFeed(e.cfg, e.store, e.rpc, e.jup, got.append)
     bob, now = e.cfg.copy.leaders[0], time.time()
     world.sigs = [{"signature": "old", "blockTime": now}]
     await feed.poll(bob)
@@ -714,6 +714,8 @@ async def test_jarvis_is_honest_about_luck(world):
         closed_trade(e.store, -0.01)
     assert "Luck is carrying it" in await j.answer("are we profitable?")
     assert len(j.curve(True)) == 20 and j.curve(True)[-1][1] == pytest.approx(4.91)
+    closed_trade(e.store, -9)
+    assert "it is losing" in j.report()
 
 
 async def test_jarvis_watches_the_fomo_wallet_and_ignores_fake_values(world, monkeypatch, caplog):
@@ -758,7 +760,7 @@ def test_jarvis_speech():
 async def test_following_someone_new_needs_no_restart(world):
     e = engine(world)
     e.cfg.copy.require_vet = False
-    feed = CopyFeed(e.cfg, e.store, e.rpc, e.jup, e.dex, lambda s: None)
+    feed = CopyFeed(e.cfg, e.store, e.rpc, e.jup, lambda s: None)
     task = asyncio.create_task(feed.run())
     await asyncio.sleep(0)
     e.store.set("leaders", {WALLET: "bob"})
@@ -772,21 +774,35 @@ async def test_following_someone_new_needs_no_restart(world):
 
 async def test_judge_prices_what_is_unsold(world):
     e, now = engine(world), time.time()
-    world.mint_info["decimals"] = 0
-    world.txs = {"b": tx(WALLET, 0, 1000, -LAMPORTS, ts=now - 2 * 86400)}
+    world.txs = {"b": tx(WALLET, 0, 10 ** 7, -LAMPORTS, ts=now - 2 * 86400)}
     world.sigs = [{"signature": "b", "blockTime": now - 2 * 86400}]
-    g = await chain.judge(e.rpc, e.dex, WALLET, 50, 200.0)
-    assert g.stuck_sol == pytest.approx(1)  # the fake market has no price for it
-    real = e.dex.snapshots
+    world.price, world.spread = 75.0, 0  # 0.75 SOL offered for a bag that cost 1
+    g = await chain.judge(e.rpc, e.jup, WALLET, 50, 200.0)
+    assert g.stuck_sol == pytest.approx(0.25)
+    world.price = 5000.0  # a big coin that went up is a gain, however large the bag
+    g = await chain.judge(e.rpc, e.jup, WALLET, 50, 200.0)
+    assert g.stuck_sol == 0 and g.unsold_gain_sol == pytest.approx(49)
+    world.routes = False  # nobody buys it any more
+    assert (await chain.judge(e.rpc, e.jup, WALLET, 50, 200.0)).stuck_sol == pytest.approx(1)
 
-    async def priced(mints):
-        out = await real(mints)
-        for s in out.values():
-            s.price_usd = 0.15
+
+def test_a_winner_nobody_can_copy_does_not_pass():
+    def jumpy(n, jump, then, wait=3):
+        """Buys, sells half `wait` seconds later at `jump`, and the rest ten minutes on at `then`."""
+        out = []
+        for i in range(n):
+            t = i * 7200
+            out += [Swap("buy", f"m{i}", 100, LAMPORTS, 0, t), Swap("sell", f"m{i}", 50, LAMPORTS * jump / 2, .5, t + wait),
+                    Swap("sell", f"m{i}", 50, LAMPORTS * then / 2, 1, t + 600)]
         return out
-    e.dex.snapshots = priced
-    g = await chain.judge(e.rpc, e.dex, WALLET, 50, 200.0)
-    assert g.stuck_sol == pytest.approx(0.25)  # 1000 x $0.15 = 0.75 SOL left of 1
+    why = lambda s: " ".join(grade(s, 10 ** 6).reasons)
+    assert "too fast to copy" in why(jumpy(15, 1.5, 1.5))      # up 50% before a copier is in
+    g = grade(jumpy(15, 1.1, 1.0), 10 ** 6)                    # they win, whoever follows does not
+    assert g.realized_sol > 0 and g.win_rate == 1 and g.copy_gain < 0 and "copying them loses" in why(jumpy(15, 1.1, 1.0))
+    assert "lucky trades" in why(jumpy(12, 1.0, 1.05) + [x for i in range(3) for x in (
+        Swap("buy", f"L{i}", 1, LAMPORTS, 0, i), Swap("sell", f"L{i}", 1, 2 * LAMPORTS, 1, i + 900))])
+    g = grade(trades(15), 10 ** 6)
+    assert g.ok and g.copied == 15 and 0.35 < g.copy_gain < 0.43
 
 
 # ---------- automatic sizing ----------
@@ -808,6 +824,17 @@ def test_a_small_account_stops_after_a_bad_day(world):
     closed_trade(e.store, -0.07)
     with pytest.raises(Exception, match="daily loss"):  # 0.07 of 0.21 lost, though the SOL ceiling is 0.30
         e.risk.size(True, int(0.14 * LAMPORTS), 1)
+
+
+def test_a_deposit_does_not_restart_real_trading_the_same_day(world):
+    e = engine(world)
+    e.store.db.execute("INSERT INTO fills(position,ts,side,paper,lamports,qty,pnl) VALUES(1,?,'sell',0,1,1,?)",
+                       (time.time(), -0.07 * LAMPORTS))
+    for cash in (0.14, 5.0):  # the second time, 5 SOL was paid in
+        with pytest.raises(Exception, match="daily loss"):
+            e.risk.size(False, int(cash * LAMPORTS), 1)
+    e.store.set("limit_hit", time.time() - 90000)
+    assert e.risk.size(False, 5 * LAMPORTS, 1)  # a new day
 
 
 async def test_used_up_practice_account_is_refilled_and_counted(world, caplog):
@@ -912,3 +939,88 @@ async def test_watch_for_a_name_by_voice(world):
 def test_shipped_stories_are_valid():
     from memebot.radar import load_stories
     assert len(load_stories(Path(__file__).parent.parent / "stories.toml")) > 10
+
+
+# ---------- backtest ----------
+def candles(*rows, start=600_000):
+    return [[start + 60 * i, o, h, l, c, 1.0] for i, (o, h, l, c) in enumerate(rows)]
+
+
+def test_replay_uses_the_real_selling_rules_and_costs():
+    from memebot.backtest import Idea, Prices, replay
+    cfg = Config()
+    go = lambda rows, ex, size=0.0507: replay(Prices(candles(*rows)), Idea(600_000, MINT, "snipe", True), ex, cfg.risk, size * LAMPORTS)
+    flat = go([(1, 1, 1, 1)] * 10, Exits(30, 80, .5, 30, 5))
+    assert flat.reason == "time-limit" and 5 <= flat.minutes < 5.2
+    assert flat.gain == pytest.approx(0.985 ** 2 * 0.9875 ** 2 - 1 - 0.00304 / 0.0507, abs=1e-3)  # a flat coin still costs 11%
+    drop = go([(1, 1, 1, 1), (1, 1, .2, .2)], Exits(30, 80, .5, 30, 5))
+    assert drop.reason == "stop-loss" and drop.gain < -0.36  # the price falls past the stop before the bot looks again
+    up = go([(1, 1, 1, 1), (1, 3, 1, 3), (3, 3, 1, 1)], Exits(30, 80, .5, 30, 30))
+    assert up.reason == "trailing-stop" and up.gain > 0.5
+    assert go([], Exits()) is None
+
+
+async def test_backtest_replays_bought_and_skipped_ideas_once(world):
+    from memebot.backtest import Backtest, ideas, report
+    e, now = engine(world), time.time()
+    old = now - 7200
+    say = lambda mint, result, ts: e.store.db.execute(
+        "INSERT INTO decisions(ts,strategy,mint,source,result) VALUES(?,'snipe',?,'p',?)", (ts, mint, result))
+    say("A", "PAPER BUY A for 0.05 SOL", old)
+    say("A", "skip: traded recently", old + 60)
+    say("B", "skip: daily loss limit reached", old)
+    say("C", "skip: RugCheck risk 80 above 40", old)
+    say("NEW", "PAPER BUY NEW for 0.05 SOL", now)   # still running, so not judged yet
+    assert [(i.mint, i.wanted) for i in ideas(e.store, 3600)] == [("A", True), ("B", True), ("C", False), ("NEW", True)]
+    asked = []
+
+    class History:
+        async def pools(self, mint):
+            return [Snapshot(mint, pair=mint + "1"), Snapshot(mint, pair=mint + "2")]
+
+        async def minutes(self, pool, start, stop):
+            asked.append(pool)
+            loud = pool.endswith("2")  # the coin moved to its second pool, where it doubled
+            up = lambda i: 1 + loud * (i > 15)
+            return [[start + 60 * i, up(i - 1), up(i), up(i - 1), up(i), 1 + loud] for i in range(60)] if pool[0] != "B" else []
+    b = Backtest(e.cfg, e.store, None)
+    b.gecko = b.dex = History()
+    r = await b.run()
+    s = r["strategies"]["snipe"]
+    assert r["ideas"] == 3 and r["missing"] == 1 and s["now"]["n"] == 1 and s["refused"]["n"] == 1
+    assert s["now"]["mean"] > 0 and "too few trades to judge" in report(r)
+    j = Jarvis(e)
+    assert "too few trades" in await j.answer("what did the backtest say?") and j.state(0)["backtest"]["rows"][0]["n"] == 1
+    n = len(asked)
+    await b.run()
+    assert [x[0] for x in asked[n:]] == ["B", "B"]  # what was found is kept
+
+
+async def test_a_strategy_that_loses_in_the_backtest_is_benched(world):
+    e = engine(world)
+    row = lambda n, mean: {"ts": time.time(), "strategies": {"scalp": {"now": {"n": n, "wins": 1, "mean": mean, "without_best": mean}}}}
+    e.store.set("backtest", row(40, -0.08))
+    assert "benched" in await e.consider(Signal("scalp", MINT, "m"))
+    from memebot.backtest import ideas
+    assert ideas(e.store, 3600)[0].wanted  # still recorded, so it can earn its way back
+    e.store.set("backtest", row(12, -0.08))  # too few trades to condemn it
+    assert "PAPER BUY" in await e.consider(Signal("scalp", MINT, "m"))
+
+
+async def test_a_coin_seen_twice_keeps_both_price_histories(world):
+    from memebot.backtest import SCHEMA, Idea, history
+    e = engine(world)
+    e.store.db.executescript(SCHEMA)
+    calls = []
+
+    class Fake:
+        async def pools(self, mint):
+            return [Snapshot(mint, pair="p")]
+
+        async def minutes(self, pool, start, stop):
+            calls.append(start)
+            return [[start, 1, 1, 1, 1, 1]]
+    for ts in (10_000, 90_000, 10_000, 90_000):
+        rows = await history(Fake(), Fake(), e.store, Idea(ts, MINT, "scalp", True), ts + 900)
+        assert rows[0][0] == ts - 600
+    assert len(calls) == 2

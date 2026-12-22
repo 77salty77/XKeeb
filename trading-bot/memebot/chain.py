@@ -9,11 +9,16 @@ from dataclasses import asdict, dataclass
 from solders.pubkey import Pubkey
 
 from .config import LAMPORTS
+from .learner import LUCKY
 from .net import HttpError
-from .services import MONEY, STABLES, USDC, WSOL, DexScreener, Rpc
+from .services import MONEY, STABLES, USDC, WSOL, Jupiter, NoRoute, Rpc
 
 PAUSE_S = 20
 SAMPLE = 25
+# What someone who copies a trade is up against: seconds behind, price already gone, all costs.
+COPY_DELAY_S = 15
+COPY_CHASE = 0.12
+COPY_COST = 0.075
 TOKEN_PROGRAM = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
 ATA_PROGRAM = "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL"
 
@@ -77,9 +82,45 @@ class Grade:
     trades_per_day: float
     unexplained_sells: int    # sold tokens never seen being bought
     unexplained_share: float  # the same as a share of everything they sold
+    copied: int = 0           # trades someone 15 seconds behind could still have copied
+    copy_gain: float = 0.0    # what those would have returned on average, after costs
 
     def dict(self) -> dict:
         return asdict(self)
+
+
+def copy_gains(swaps: list[Swap]) -> list[float]:
+    """What a copier would have made on each finished trade, buying late and selling when they sold.
+
+    Some traders win only because the price jumps the moment they buy. Whoever follows pays the
+    jumped price, so a great record can still be a losing one to copy.
+    """
+    out: list[float] = []
+    runs: dict[str, tuple[list[Swap], int, int]] = {}  # mint -> trades since the first buy, bought, left
+    for s in sorted(swaps, key=lambda s: s.ts):
+        run, bought, left = runs.get(s.mint, ([], 0, 0))
+        if s.side == "buy":
+            runs[s.mint] = (run + [s], bought + s.qty, left + s.qty)
+            continue
+        if not run:
+            continue
+        run, left = run + [s], left - s.qty
+        if left > 0.02 * bought:
+            runs[s.mint] = (run, bought, left)
+            continue
+        del runs[s.mint]
+        moment = run[0].ts + COPY_DELAY_S
+        before, after = [x for x in run if x.ts <= moment][-1], [x for x in run if x.ts > moment]
+        sells = [x for x in after if x.side == "sell"]
+        if not sells:
+            continue  # they were out before a copier was in
+        price = lambda x: x.lamports / x.qty
+        share = (moment - before.ts) / (after[0].ts - before.ts)
+        paid = price(before) + (price(after[0]) - price(before)) * share
+        if paid > price(run[0]) * (1 + COPY_CHASE):
+            continue  # the bot refuses to chase this far
+        out.append(sum(x.lamports for x in sells) / sum(x.qty for x in sells) / paid - 1 - COPY_COST)
+    return sorted(out)
 
 
 def grade(swaps: list[Swap], now: float, worth: dict[str, float] | None = None) -> Grade:
@@ -135,6 +176,15 @@ def grade(swaps: list[Swap], now: float, worth: dict[str, float] | None = None) 
     if unexplained > 3 and g.unexplained_share > 0.25:
         g.reasons.append(f"{g.unexplained_share:.0%} of what they sold was never seen being bought: "
                          "older coins, or given to them")
+    gains = copy_gains(swaps)
+    g.copied, g.copy_gain = len(gains), statistics.mean(gains) if gains else 0.0
+    if g.tokens_closed >= 10:
+        if len(gains) < 5:
+            g.reasons.append("too fast to copy: the price has run or they are out again within seconds")
+        elif g.copy_gain <= 0:
+            g.reasons.append(f"copying them loses: {g.copy_gain:+.0%} a trade when {COPY_DELAY_S} seconds behind, after costs")
+        elif sum(gains[:-LUCKY]) <= 0:
+            g.reasons.append(f"copying them only pays thanks to {LUCKY} lucky trades")
     g.ok = not g.reasons
     return g
 
@@ -200,20 +250,18 @@ async def history(rpc: Rpc, wallet: str, count: int, sol_usd: float, cache: dict
     return await read(likely[:count])
 
 
-async def judge(rpc: Rpc, dex: DexScreener, wallet: str, count: int, sol_usd: float,
+async def judge(rpc: Rpc, jup: Jupiter, wallet: str, count: int, sol_usd: float,
                 cache: dict | None = None) -> Grade:
     """Read a wallet's trades, price what it has not sold, and grade it."""
     swaps = await history(rpc, wallet, count, sol_usd, cache)
     left: dict[str, int] = {}
     for s in sorted(swaps, key=lambda s: s.ts):
         left[s.mint] = max(0, left.get(s.mint, 0) + (s.qty if s.side == "buy" else -s.qty))
-    left = {m: q for m, q in left.items() if q}
     worth = {}
-    for mint, snap in (await patiently(dex.snapshots, list(left))).items():
-        liquidity = snap.liquidity_usd or 0
-        info = await patiently(rpc.mint_info, mint) if liquidity > 5000 else None
-        if info:
-            # Nobody gets out more than a slice of the pool, whatever the price says.
-            usd = min(left[mint] / 10 ** info["decimals"] * snap.price_usd, liquidity / 4)
-            worth[mint] = usd / sol_usd * LAMPORTS
+    for mint, qty in left.items():
+        if qty:
+            try:  # a real offer for the whole bag, so a thin pool shows as the loss it is
+                worth[mint] = (await patiently(jup.order, mint, WSOL, qty)).amount_out
+            except NoRoute:
+                worth[mint] = 0
     return grade(swaps, time.time(), worth)

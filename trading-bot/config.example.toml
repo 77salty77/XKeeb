@@ -4,13 +4,14 @@
 mode = "paper"            # "paper" or "live"
 database = "memebot.db"
 
-# ---- Jarvis, the control screen at http://127.0.0.1:8777 ----
+# ---- news radar ----
 # Looks for coins that match the stories in stories.toml, scores them and tracks its own hit rate.
 # It only researches. It never buys.
 [radar]
 enabled = true
 every_min = 60
 
+# ---- Jarvis, the control screen at http://127.0.0.1:8777 ----
 [jarvis]
 enabled = true
 call_me = "boss"
@@ -43,6 +44,7 @@ max_roundtrip_loss_pct = 8     # buy then sell immediately: how much may vanish
 [learning]
 live_min_trades = 100     # paper trades needed before real money, and it must be ahead
                           # even without its 3 luckiest ones
+backtest_every_h = 12     # replay past ideas this often; a strategy that loses there stops buying
 mute_after_trades = 12    # after this many, losing sources lose real-money access
 
 # ---- follow real traders ----

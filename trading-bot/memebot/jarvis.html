@@ -93,6 +93,7 @@ th.n,td.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
       <div id="chart"></div><div id="table" class="scroll" hidden></div></section>
     <section class="panel"><h2>Open positions</h2><div class="scroll" id="open"></div></section>
     <section class="panel"><h2>Finished trades</h2><div class="scroll" id="done"></div></section>
+    <section class="panel"><h2>Backtest: past ideas against real prices</h2><div class="scroll" id="backtest"></div></section>
   </div>
   <div>
     <section class="panel"><h2>Your fomo wallet</h2><div id="fomo"></div></section>
@@ -158,12 +159,15 @@ function render(s){
   $("pause").textContent=s.halted?"Resume trading":"Pause trading";document.body.classList.toggle("paused",s.halted);
   const $$=v=>s.sol_usd?"about "+usd(Math.abs(v)*s.sol_usd)+" "+kind:kind+" SOL";
   put("tiles",tile("Total profit, SOL",sol(b.all),(s.sol_usd?"account "+usd(b.account*s.sol_usd):"account "+b.account.toFixed(3)+" SOL")+" "+kind+(b.refills?`, ran dry ${b.refills}x`:""),b.all),tile("Today, SOL",sol(b.today),$$(b.today),b.today),
-    tile("Without "+s.lucky+" best, SOL",b.trades>s.lucky?sol(b.without_best):"n/a",b.trades>s.lucky?(b.without_best>0?"holds up so far":"luck is carrying it"):"needs more trades",b.trades>s.lucky?b.without_best:null),
+    tile("Without "+s.lucky+" best, SOL",b.trades>s.lucky?sol(b.without_best):"n/a",b.trades>s.lucky?(b.without_best>0?"holds up so far":b.closed>0?"luck is carrying it":"losing overall"):"needs more trades",b.trades>s.lucky?b.without_best:null),
     tile("Finished trades",b.trades+" / "+s.need,b.trades?b.wins+" won, "+Math.round(100*b.wins/b.trades)+"%":"none yet"));
   $("charttitle").textContent=`Profit over time, ${kind} SOL after fees`;
   const key=JSON.stringify([s.curve,$("chart").clientWidth]);if(key!==drawn&&!$("chart").matches(":hover")&&!$("table").contains(document.activeElement)){drawn=key;chart(s.curve);put("table",table([["Time"],["Total SOL",1]],s.curve.slice(-60).reverse().map(p=>[when(p[0]),{v:sol(p[1],4)}]),"Nothing yet."))}
   put("open",table([["Coin"],["Strategy"],["Money"],["Put in",1],["Profit",1],["Open for",1]],s.positions.map(p=>[p.name,p.strategy,p.paper?"practice":"real",p.cost.toFixed(3),{v:sol(p.pnl),a:p.pnl},span(s.now-p.opened)]),"None right now."));
   put("done",table([["Coin"],["Strategy"],["Why it sold"],["Profit",1],["When",1]],s.trades.slice(0,12).map(p=>[p.name,p.strategy,p.reason.replace("-"," "),{v:sol(p.pnl),a:p.pnl},when(p.closed)]),"None yet."));
+  const t=s.backtest,pct=v=>({v:Math.abs(100*v).toFixed(0)+"%",a:v});
+  put("backtest",t.ts?table([["Strategy"],["Verdict"],["Won",1],["Average",1],["Without "+s.lucky+" best",1]],t.rows.map(r=>[r.strategy,r.verdict,r.wins+" of "+r.n,pct(r.mean),pct(r.without_best)]),"No past ideas to replay yet."):el("p","Say \u201crun a backtest\u201d after a few hours of practice.","none"),
+    ...(t.ts?[el("p",`Per trade of ${t.size.toFixed(3)} SOL, after all costs. An estimate, run ${when(t.ts)}.`,"none")]:[]));
   const f=s.fomo;if(!f.address)put("fomo",el("p","Say \u201cwatch my wallet\u201d and paste your public Solana address from the fomo app. I can look, never trade it.","none"));
   else put("fomo",el("strong",usd(f.total)),table([["Holding"],["Value",1],["1 hour",1]],[["Cash (USDC)",usd(f.cash),""],["SOL",usd(f.sol),""],...f.coins.map(c=>[c.symbol,usd(c.value),{v:Math.abs(c.h1).toFixed(0)+"%",a:c.h1}])],""));
   const ul=el("ul",null,"list");s.leaders.forEach(l=>{const li=el("li",`${l.name}: ${l.state}`);li.append(el("small",l.why||l.address));ul.append(li)});
@@ -190,7 +194,7 @@ $("ask").onsubmit=e=>{e.preventDefault();const t=$("text").value;$("text").value
 $("pause").onclick=()=>ask(state?.halted?"resume":"pause");$("sell").onclick=()=>ask("sell everything");
 $("voice").onclick=()=>{voice=!voice;$("voice").textContent=voice?"Voice on":"Voice off";$("voice").setAttribute("aria-pressed",voice);if(!voice){speechSynthesis?.cancel();document.body.classList.remove("speaking")}};
 $("flip").onclick=()=>{const t=$("table").hidden;$("table").hidden=!t;$("chart").hidden=t;$("flip").textContent=t?"Show as chart":"Show as table";$("flip").setAttribute("aria-pressed",t);if(!t){drawn="";tick()}};
-["Are we profitable?","What are you holding?","How big are your trades?","Why did you skip coins?","What have you learned?","Who do you follow?","Scan the news"].forEach(q=>{const b=el("button",q);b.type="button";b.onclick=()=>ask(q);$("chips").append(b)});
+["Are we profitable?","What are you holding?","How big are your trades?","Why did you skip coins?","What have you learned?","Who do you follow?","Scan the news","Run a backtest"].forEach(q=>{const b=el("button",q);b.type="button";b.onclick=()=>ask(q);$("chips").append(b)});
 $("wake").onclick=()=>{awake=true;$("gate").remove();speechSynthesis?.getVoices();say(`Online, ${state?.call_me||"boss"}. ${state?.mode==="live"?"Real money mode.":"Trading with practice money."}`);$("text").focus()};
 addEventListener("resize",()=>{drawn=""});tick();setInterval(tick,2000);
 </script>

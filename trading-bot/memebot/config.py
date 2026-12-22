@@ -67,6 +67,8 @@ class Learning:
     live_min_trades: int = 100
     mute_after_trades: int = 12
     window: int = 40
+    # Replay past ideas this often. A strategy that loses there stops buying. 0 turns it off.
+    backtest_every_h: float = 12
 
 
 @dataclass
@@ -228,6 +230,8 @@ def validate(cfg: Config) -> Config:
     for name in ("trade_pct", "max_trade_pct", "max_exposure_pct", "daily_loss_pct", "max_fee_pct"):
         if not 0 < getattr(r, name) <= 100:
             raise ConfigError(f"risk.{name} must be 0-100")
+    if cfg.learning.backtest_every_h and cfg.learning.backtest_every_h < 1:
+        raise ConfigError("learning.backtest_every_h must be 0 or at least 1")
     if cfg.radar.every_min < 10:
         raise ConfigError("radar.every_min cannot be below 10")
     if r.reserve_sol < 0:

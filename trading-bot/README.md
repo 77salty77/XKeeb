@@ -24,6 +24,7 @@ For the other commands, open a second terminal in this folder and first run
 | `status` | Profit, open positions, which strategies win, why ideas were skipped |
 | `discover` | Searches trending coins for traders with a good record, ready to paste into `config.toml` |
 | `vet WALLET` | Grades a trader's real on-chain record |
+| `backtest` | Replays the bot's past ideas against what prices really did next |
 | `research TOKEN` | Runs the safety checks on one token |
 | `stop` / `resume` | Pauses / allows new trades. `resume` also resets the total loss limit |
 | `sell-all` | Pauses and sells everything (the bot must be running) |
@@ -56,11 +57,29 @@ It only researches and never buys. It does not discover stories by itself: add t
 `stories.toml`, or tell Jarvis "watch for NAME because REASON". See everything with
 `python -m memebot radar`, or say "Scan the news".
 
+## Backtest
+
+`python -m memebot backtest`, or tell Jarvis "Run a backtest". It takes every idea the bot had,
+also the ones it skipped, fetches the real prices that followed, and replays the trade with the
+same selling rules and all costs. No coin is picked with hindsight. It also shows:
+
+- **Coins it turned down:** if those did better than the ones it bought, the safety checks cost money.
+- **Honesty check:** what the same trades really made in practice. If the two are far apart, do
+  not trust the replay.
+- **Other selling rules** (from 30 ideas up), chosen on the older ideas and then tested on newer
+  ones. Only that second number means anything.
+
+The bot runs this by itself twice a day. A strategy that loses over 30 or more replayed trades is
+**benched**: it stops buying, but its ideas are still recorded and replayed, so it returns by
+itself if it starts working. It needs a few hours of practice first, and the free price service is slow, so give it several
+minutes. It works from one-minute prices, so it is good at spotting a losing plan and not
+precise enough to promise a winning one.
+
 ## Trade sizes
 
 The bot picks every size itself, starting around 10% of its balance. It bets more on strategies
 that earn, less on ones that lose, and never so little that fees take over 6%. It stops for the
-day after losing 30%. The SOL amounts in `[risk]` are ceilings it can never raise.
+day after losing 30%, and paying in more does not restart it. The SOL amounts in `[risk]` are ceilings it can never raise.
 
 Practice starts with 0.21 SOL (about $12). Change `paper_bankroll_sol` to match your real account.
 At this size a trade is about $3 and only two fit at once, so a few losses can end the
@@ -73,6 +92,8 @@ where fomo trades happen anyway:
 
 - **Following fomo traders:** put their Solana wallet address under `[[copy.leaders]]` in
   `config.toml`. The bot sees their trades whichever app they use.
+  They also have to be copyable: some win only because the price jumps seconds after they buy, so
+  the check replays their trades as if you were 15 seconds late and rejects them if that loses.
 - **Your money:** use a separate new wallet for the bot and send SOL to it from fomo.
   Exporting your main fomo key would give this program control of everything in that wallet.
 
